@@ -82,9 +82,9 @@ async def validation_exception_handler(
 ) -> JSONResponse:
     """Chuẩn hóa lỗi validation 422 về định dạng lỗi thống nhất (Mục 5)."""
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
         content={
-            "error_code": f"HTTP_{status.HTTP_422_UNPROCESSABLE_ENTITY}",
+            "error_code": f"HTTP_{status.HTTP_422_UNPROCESSABLE_CONTENT}",
             "message": "Dữ liệu đầu vào không hợp lệ",
         },
     )

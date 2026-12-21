@@ -17,7 +17,6 @@ class ErrorCode(str, Enum):
 
     INVALID_CREDENTIALS = "INVALID_CREDENTIALS"      # 401
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED"                # 429
-    TOTP_REQUIRED = "TOTP_REQUIRED"                  # 200 kèm temp_token hoặc 403
     INVALID_TOTP = "INVALID_TOTP"                    # 401
     TOKEN_EXPIRED = "TOKEN_EXPIRED"                  # 401
     SESSION_REVOKED = "SESSION_REVOKED"              # 401
@@ -102,14 +101,17 @@ class LoginRequest(BaseModel):
     otp_code: str | None = None
 
 
-class LoginResponse(BaseModel):
-    access_token: str | None = None
+class LoginRequires2FAResponse(BaseModel):
+    requires_2fa: bool = True
+
+
+class LoginSuccessResponse(BaseModel):
+    access_token: str
     token_type: str = "bearer"
-    requires_2fa: bool = False
-    temp_token: str | None = None
-    user: UserOut | None = None
-    error_code: ErrorCode | None = None
-    message: str | None = None
+    user: UserOut
+
+
+LoginResponse = LoginSuccessResponse | LoginRequires2FAResponse
 
 
 class TwoFASetupResponse(BaseModel):

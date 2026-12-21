@@ -21,6 +21,7 @@ from fastapi import Request, Response
 from sqlalchemy.orm import Session
 
 from app.config import settings
+from app.dependencies import get_client_ip  # noqa: F401 - Re-export dùng chung theo Mục 5
 from app.models import RefreshToken, User, UserSession
 
 # Argon2id rõ ràng (Type.ID)
@@ -56,16 +57,6 @@ def ensure_utc(dt: datetime | None) -> datetime | None:
     if dt.tzinfo is None:
         return dt.replace(tzinfo=timezone.utc)
     return dt.astimezone(timezone.utc)
-
-
-def get_client_ip(request: Request) -> str:
-    """Lấy IP theo thứ tự ưu tiên X-Demo-IP -> request.client.host (Mục 7)."""
-    demo_ip = request.headers.get("X-Demo-IP")
-    if demo_ip and demo_ip.strip():
-        return demo_ip.strip()[:64]
-    if request.client and request.client.host:
-        return request.client.host[:64]
-    return "unknown"
 
 
 def get_user_agent(request: Request) -> str:
@@ -250,20 +241,8 @@ def clear_rate_limit_state() -> None:
 # --- Phát hành Session, Access JWT & Refresh Token Cookie ---
 # Lưu ý tích hợp: TV2 sở hữu services/token_service.py (chưa merge ở nhánh này).
 # Helper dưới đây tuân thủ đúng lược đồ bảng sessions, refresh_tokens (SHA-256 hex),
-# JWT HS256 và thuộc tính cookie Mục 5 để nhánh feat/tv1-auth hoạt động hoàn chỉnh ngay;
+# JWT HS256 và thuộc tính cookie Mục 5 để nhánh hoạt động hoàn chỉnh ngay;
 # khi merge PR TV2 vào dev có thể thay thẳng bằng hàm tạo phiên của token_service.py.
-
-
-def create_temp_2fa_token(user: User, now: datetime) -> str:
-    """Sinh temp_token ngắn hạn (5 phút) khi user cần nhập mã TOTP lúc đăng nhập."""
-    payload = {
-        "sub": str(user.id),
-        "username": user.username,
-        "type": "2fa_temp",
-        "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=5)).timestamp()),
-    }
-    return jwt.encode(payload, settings.JWT_SECRET, algorithm=settings.JWT_ALGORITHM)
 
 
 def create_access_token(user: User, session_id: str, now: datetime) -> str:

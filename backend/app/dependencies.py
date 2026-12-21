@@ -16,6 +16,18 @@ from app.schemas import ErrorCode
 logger = logging.getLogger(__name__)
 
 
+def get_client_ip(request: Request) -> str:
+    """Lấy IP dùng chung theo thứ tự ưu tiên X-Demo-IP -> request.client.host -> 'unknown'.
+
+    Mọi nơi cần lấy IP (Rate-Limit đăng nhập, tạo Session, kiểm tra Step-up, ghi Audit Log)
+    đều gọi helper này (Mục 5 & Mục 7).
+    """
+    demo_ip = request.headers.get("X-Demo-IP")
+    if demo_ip and demo_ip.strip():
+        return demo_ip.strip()[:64]
+    return (request.client.host if request.client else "unknown")[:64]
+
+
 def get_current_session_user(
     request: Request,
     db: Session = Depends(get_db),
@@ -60,18 +72,21 @@ def check_doc_access(user: User, doc: Document) -> bool:
     return False
 
 
-def require_step_up(session: UserSession, request: Request) -> None:
-    """Bắt buộc xác thực nâng cao (Step-up OTP) nếu chưa thỏa TTL hoặc đổi ngữ cảnh.
+def require_step_up(session: UserSession, request: Request, doc: Document) -> None:
+    """Bắt buộc xác thực nâng cao (Step-up OTP) theo ngữ cảnh IP/UA và loại tài liệu (Cách A).
 
     TODO (TV2):
-    - Lấy IP theo ưu tiên: request.headers.get("X-Demo-IP") or request.client.host (Mục 7).
-    - Kiểm tra đổi ngữ cảnh IP / User-Agent hoặc tài liệu CONFIDENTIAL.
-    - Kiểm tra (now - session.step_up_verified_at) <= STEP_UP_TTL_SECONDS (180s).
-    - Nếu không thỏa -> ném HTTPException(403, {"error_code": "STEP_UP_REQUIRED", "message": "..."}).
+    - Lấy current_ip = get_client_ip(request) và current_ua = request.headers.get("user-agent") or "unknown".
+    - Nếu current_ip != session.ip_address hoặc current_ua != session.user_agent ->
+      luôn ném HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...})
+      (không tái sử dụng step_up_verified_at của ngữ cảnh IP/UA cũ).
+    - Cửa sổ ân hạn STEP_UP_TTL_SECONDS (180s) chỉ áp dụng cho doc.classification == "CONFIDENTIAL"
+      khi đang ở đúng ngữ cảnh ip_address và user_agent của phiên.
     """
     logger.info(
-        "[STUB] require_step_up called: session_id=%s, path=%s",
+        "[STUB] require_step_up called: session_id=%s, doc_id=%s, path=%s",
         getattr(session, "id", None),
+        getattr(doc, "id", None),
         request.url.path,
     )
     pass

@@ -9,14 +9,12 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Tìm file .env ở thư mục gốc dự án (mini-iam-portal/.env) hoặc thư mục backend/
-_ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
-_BACKEND_ENV = Path(__file__).resolve().parents[1] / ".env"
+# Thư mục backend/ làm chuẩn tuyệt đối để chạy ở repo root hay backend/ đều nhất quán.
+BASE_DIR = Path(__file__).resolve().parent.parent
+_ROOT_ENV = BASE_DIR.parent / ".env"
 
 if _ROOT_ENV.exists():
     load_dotenv(_ROOT_ENV)
-elif _BACKEND_ENV.exists():
-    load_dotenv(_BACKEND_ENV)
 else:
     load_dotenv()
 
@@ -27,11 +25,22 @@ def _parse_bool(value: str | None, default: bool = False) -> bool:
     return value.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _normalize_database_url(raw_url: str) -> str:
+    """Chuẩn hóa đường dẫn SQLite tương đối về BASE_DIR/data/app.db (tránh sinh 2 file DB)."""
+    prefix = "sqlite:///./"
+    if raw_url.startswith(prefix):
+        rel_path = raw_url[len(prefix):]
+        return f"sqlite:///{(BASE_DIR / rel_path).resolve().as_posix()}"
+    return raw_url
+
+
 @dataclass(frozen=True)
 class Settings:
     """Biến môi trường khóa cứng theo Mục 3 của PROJECT_SPEC.md."""
 
-    DATABASE_URL: str = os.getenv("DATABASE_URL", "sqlite:///./data/app.db")
+    DATABASE_URL: str = _normalize_database_url(
+        os.getenv("DATABASE_URL", "sqlite:///./data/app.db")
+    )
     JWT_SECRET: str = os.getenv("JWT_SECRET", "super-secret-change-in-demo-2026")
     JWT_ALGORITHM: str = os.getenv("JWT_ALGORITHM", "HS256")
     ACCESS_TOKEN_EXPIRE_MINUTES: int = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "5"))

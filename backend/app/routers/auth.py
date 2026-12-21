@@ -18,14 +18,16 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.database import get_db
-from app.dependencies import get_current_session_user
+from app.dependencies import get_client_ip, get_current_session_user
 from app.models import User, UserSession
 from app.schemas import (
     AuditSeverity,
     AuditStatus,
     ErrorCode,
     LoginRequest,
+    LoginRequires2FAResponse,
     LoginResponse,
+    LoginSuccessResponse,
     OTPCodeRequest,
     RegisterRequest,
     StepUpResponse,
@@ -58,11 +60,23 @@ def register(
     db: Session = Depends(get_db),
 ) -> UserOut:
     """Đăng ký tài khoản mới: băm mật khẩu Argon2id và ghi log USER_REGISTER (INFO)."""
-    ip_address = auth_service.get_client_ip(request)
+    ip_address = get_client_ip(request)
     user_agent = auth_service.get_user_agent(request)
     username = body.username.strip()
 
     if not username:
+        write_audit_log(
+            db=db,
+            action="USER_REGISTER",
+            status=AuditStatus.DENIED.value,
+            severity=AuditSeverity.WARN.value,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            username=body.username,
+            target="username:empty",
+            detail="Tên đăng nhập trống",
+        )
+        db.commit()
         _raise_error(
             status.HTTP_400_BAD_REQUEST,
             ErrorCode.INVALID_CREDENTIALS,
@@ -105,6 +119,18 @@ def register(
         db.flush()
     except IntegrityError:
         db.rollback()
+        write_audit_log(
+            db=db,
+            action="USER_REGISTER",
+            status=AuditStatus.DENIED.value,
+            severity=AuditSeverity.WARN.value,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            username=username,
+            target=f"username:{username}",
+            detail="Tên đăng nhập đã tồn tại (IntegrityError)",
+        )
+        db.commit()
         _raise_error(
             status.HTTP_409_CONFLICT,
             ErrorCode.FORBIDDEN,
@@ -136,7 +162,7 @@ def login(
     db: Session = Depends(get_db),
 ) -> LoginResponse:
     """Đăng nhập: chống brute-force theo user & IP, kiểm tra 2FA TOTP, cấp phiên + JWT + cookie."""
-    ip_address = auth_service.get_client_ip(request)
+    ip_address = get_client_ip(request)
     user_agent = auth_service.get_user_agent(request)
     now = auth_service.utcnow()
     username = body.username.strip()
@@ -223,18 +249,11 @@ def login(
             "Tên đăng nhập hoặc mật khẩu không đúng",
         )
 
-    # 3. Nếu đã bật 2FA: yêu cầu và xác minh mã TOTP 6 số
+    # 3. Nếu đã bật 2FA: thiếu otp_code -> 200 {"requires_2fa": true} (không tăng đếm sai, chưa cấp token)
     if user.is_2fa_enabled:
         if not body.otp_code or not body.otp_code.strip():
-            # Mật khẩu đúng, chỉ thiếu OTP -> không tăng đếm lỗi
             db.commit()
-            temp_token = auth_service.create_temp_2fa_token(user=user, now=now)
-            return LoginResponse(
-                requires_2fa=True,
-                temp_token=temp_token,
-                error_code=ErrorCode.TOTP_REQUIRED,
-                message="Vui lòng nhập mã OTP 6 số từ Google Authenticator",
-            )
+            return LoginRequires2FAResponse(requires_2fa=True)
 
         if not auth_service.verify_totp(user.totp_secret, body.otp_code):
             ip_locked = auth_service.record_failed_ip_attempts(username, ip_address, now)
@@ -261,7 +280,7 @@ def login(
 
             write_audit_log(
                 db=db,
-                action="LOGIN_INVALID_TOTP",
+                action="LOGIN_FAILED",
                 status=AuditStatus.DENIED.value,
                 severity=AuditSeverity.WARN.value,
                 ip_address=ip_address,
@@ -306,10 +325,9 @@ def login(
     db.commit()
     db.refresh(user)
 
-    return LoginResponse(
+    return LoginSuccessResponse(
         access_token=access_token,
         token_type="bearer",
-        requires_2fa=False,
         user=UserOut.model_validate(user),
     )
 
@@ -322,7 +340,7 @@ def setup_2fa(
 ) -> TwoFASetupResponse:
     """Sinh totp_secret mới và ảnh QR Base64 để quét bằng Google Authenticator."""
     user, session = current
-    ip_address = auth_service.get_client_ip(request)
+    ip_address = get_client_ip(request)
     user_agent = auth_service.get_user_agent(request)
 
     secret = auth_service.generate_totp_secret()
@@ -358,10 +376,23 @@ def verify_2fa(
 ) -> TwoFAVerifyResponse:
     """Xác minh OTP hợp lệ và bật is_2fa_enabled=True, ghi log 2FA_ENABLED (INFO)."""
     user, _session = current
-    ip_address = auth_service.get_client_ip(request)
+    ip_address = get_client_ip(request)
     user_agent = auth_service.get_user_agent(request)
 
     if not user.totp_secret:
+        write_audit_log(
+            db=db,
+            action="2FA_VERIFY_FAILED",
+            status=AuditStatus.DENIED.value,
+            severity=AuditSeverity.WARN.value,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            user_id=user.id,
+            username=user.username,
+            target=f"user:{user.id}",
+            detail="Chưa khởi tạo 2FA trước khi xác minh",
+        )
+        db.commit()
         _raise_error(
             status.HTTP_400_BAD_REQUEST,
             ErrorCode.INVALID_TOTP,
@@ -416,16 +447,16 @@ def step_up(
     current: tuple[User, UserSession] = Depends(get_current_session_user),
     db: Session = Depends(get_db),
 ) -> StepUpResponse:
-    """Xác minh OTP nâng cao -> cập nhật session.step_up_verified_at = now(), ghi log STEP_UP_SUCCESS."""
+    """Xác minh OTP nâng cao -> cập nhật step_up_verified_at, ip_address và user_agent của phiên."""
     user, session = current
-    ip_address = auth_service.get_client_ip(request)
+    ip_address = get_client_ip(request)
     user_agent = auth_service.get_user_agent(request)
     now = auth_service.utcnow()
 
     if not user.is_2fa_enabled or not user.totp_secret:
         write_audit_log(
             db=db,
-            action="STEP_UP_DENIED",
+            action="STEP_UP_FAILED",
             status=AuditStatus.DENIED.value,
             severity=AuditSeverity.WARN.value,
             ip_address=ip_address,
@@ -438,7 +469,7 @@ def step_up(
         db.commit()
         _raise_error(
             status.HTTP_403_FORBIDDEN,
-            ErrorCode.TOTP_REQUIRED,
+            ErrorCode.FORBIDDEN,
             "Bạn cần bật xác thực 2 lớp (2FA) trước khi xác thực nâng cao để mở tài liệu Mật",
         )
 
@@ -462,7 +493,10 @@ def step_up(
             "Mã OTP xác thực nâng cao không hợp lệ hoặc đã hết hạn",
         )
 
+    # Vá lỗi vòng lặp vô hạn khi đổi ngữ cảnh: cập nhật luôn ip_address & user_agent hiện tại
     session.step_up_verified_at = now
+    session.ip_address = ip_address
+    session.user_agent = user_agent
     session.last_seen_at = now
 
     write_audit_log(

@@ -119,33 +119,58 @@ LOCKOUT_MINUTES=5
 ```
 
 **Danh sách `error_code` khóa cứng:**
-`INVALID_CREDENTIALS` (`401`), `ACCOUNT_LOCKED` (`429`), `TOTP_REQUIRED` (`200` kèm `temp_token` hoặc `403`), `INVALID_TOTP` (`401`), `TOKEN_EXPIRED` (`401`), `SESSION_REVOKED` (`401`), `TOKEN_REUSE_DETECTED` (`401`), `STEP_UP_REQUIRED` (`403`), `FORBIDDEN` (`403`).
+`INVALID_CREDENTIALS` (`401`), `ACCOUNT_LOCKED` (`429`), `INVALID_TOTP` (`401`), `TOKEN_EXPIRED` (`401`), `SESSION_REVOKED` (`401`), `TOKEN_REUSE_DETECTED` (`401`), `STEP_UP_REQUIRED` (`403`), `FORBIDDEN` (`403`).
+
+> Đã bỏ `TOTP_REQUIRED` khỏi danh sách `error_code`: khi user đã bật 2FA mà `POST /api/auth/login` không gửi `otp_code`, API trả thẳng HTTP `200` với body `{"requires_2fa": true}` (không tăng bộ đếm đăng nhập sai, chưa cấp token).
 
 ### Danh sách Endpoint & Chủ sở hữu
 
 | Method & URL | Chủ sở hữu | Input / Cookie | Output & Logic bảo mật bắt buộc |
 | --- | --- | --- | --- |
-| `POST /api/auth/register` | TV1 | `{username, password, role, department}` | Băm mật khẩu `Argon2id`. Tạo user, ghi log `USER_REGISTER` (`INFO`). |
-| `POST /api/auth/login` | TV1 | `{username, password, otp_code?}` | Kiểm tra `locked_until` + đếm sai theo user & IP (sai 5 lần khóa 5 phút $\rightarrow$ `429 ACCOUNT_LOCKED`, log `WARN`). Nếu bật 2FA mà thiếu `otp_code` $\rightarrow$ trả `{"requires_2fa": true}`. Đúng hết $\rightarrow$ gọi TV2 tạo Session + Access JWT + set cookie `refresh_token` (`HttpOnly`, `SameSite=Strict`, `path="/api/auth"`). |
-| `POST /api/auth/2fa/setup` | TV1 | Bearer JWT | Sinh `totp_secret` mới, trả `{secret, qr_base64}` để quét bằng Google Authenticator. |
-| `POST /api/auth/2fa/verify` | TV1 | Bearer JWT + `{otp_code}` | Xác minh OTP hợp lệ $\rightarrow$ bật `is_2fa_enabled=True`, ghi log `2FA_ENABLED` (`INFO`). |
-| `POST /api/auth/step-up` | TV1/TV2 | Bearer JWT + `{otp_code}` | Xác minh OTP $\rightarrow$ cập nhật `session.step_up_verified_at = now()`, ghi log `STEP_UP_SUCCESS` (`INFO`). (Nếu user chưa bật 2FA thì trả lỗi yêu cầu bật 2FA trước khi mở tài liệu Mật). |
-| `POST /api/auth/refresh` | TV2 | Cookie `refresh_token` | **Xoay vòng Refresh Token:** Tra cứu `SHA-256(cookie)`. Nếu `is_revoked=True` $\rightarrow$ **REUSE DETECTED**: hủy toàn bộ `sessions` và `refresh_tokens` của `user_id`, xóa cookie, ghi log `TOKEN_REUSE_DETECTED` (`CRITICAL`), trả `401`. Nếu hợp lệ $\rightarrow$ đánh dấu token cũ `is_revoked=True`, cấp token mới cùng `token_family_id`, trả Access JWT mới + set cookie mới. |
-| `POST /api/auth/logout` | TV2 | Bearer JWT + Cookie | Thu hồi session hiện tại + refresh token tương ứng, xóa cookie, ghi log `LOGOUT`. |
+| `POST /api/auth/register` | TV1 | `{username, password, role, department}` | Băm mật khẩu `Argon2id`. Tạo user, ghi log `USER_REGISTER` (`SUCCESS`, `INFO`). |
+| `POST /api/auth/login` | TV1 | `{username, password, otp_code?}` | Kiểm tra `locked_until` + đếm sai theo user & IP qua `get_client_ip(request)` (sai 5 lần khóa 5 phút → `429 ACCOUNT_LOCKED`, log `WARN`). Nếu bật 2FA mà thiếu `otp_code` → trả HTTP `200` với `{"requires_2fa": true}` (không tăng đếm sai, chưa cấp token). Nếu có `otp_code` sai → trả `401 INVALID_TOTP`, tăng đếm sai, ghi log `LOGIN_FAILED` (`DENIED`, `WARN`). Đúng hết → reset đếm sai, gọi TV2 tạo Session + Access JWT + set cookie `refresh_token` (`HttpOnly`, `SameSite=Strict`, `path="/api/auth"`), ghi log `LOGIN_SUCCESS` (`SUCCESS`, `INFO`). |
+| `POST /api/auth/2fa/setup` | TV1 | Bearer JWT | Sinh `totp_secret` mới, trả `{secret, qr_base64}` (`data:image/png;base64,...`) để quét bằng Google Authenticator. |
+| `POST /api/auth/2fa/verify` | TV1 | Bearer JWT + `{otp_code}` | Xác minh OTP hợp lệ (`valid_window=1`, không chặn phát lại trong 30s) → bật `is_2fa_enabled=True`, ghi log `2FA_ENABLED` (`SUCCESS`, `INFO`). |
+| `POST /api/auth/step-up` | TV1/TV2 | Bearer JWT + `{otp_code}` | Nếu user chưa bật 2FA → trả `403 FORBIDDEN` yêu cầu bật 2FA trước khi mở tài liệu Mật. Xác minh OTP sai → `401 INVALID_TOTP`, ghi log `STEP_UP_FAILED` (`DENIED`, `WARN`). Xác minh OTP đúng → cập nhật **đồng thời** `session.step_up_verified_at = utcnow()`, `session.ip_address = current_ip` và `session.user_agent = current_ua` (vá lỗi vòng lặp vô hạn khi đổi ngữ cảnh), ghi log `STEP_UP_SUCCESS` (`SUCCESS`, `INFO`). |
+| `POST /api/auth/refresh` | TV2 | Cookie `refresh_token` | **Xoay vòng Refresh Token (thứ tự kiểm tra bắt buộc):** (1) Không tìm thấy bản băm `SHA-256(cookie)` trong DB hoặc token hết hạn → `401 TOKEN_EXPIRED`. (2) `session.is_active == False` → `401 SESSION_REVOKED` *(bắt buộc kiểm tra trước bước 3 để `RT_2` của nạn nhân sau sự cố/logout trả đúng `SESSION_REVOKED` thay vì kích hoạt nhầm `TOKEN_REUSE_DETECTED`)*. (3) `session.is_active == True` và `token.is_revoked == True` → **REUSE DETECTED**: hủy toàn bộ `sessions` (`is_active=False`) và `refresh_tokens` (`is_revoked=True`) của `user_id`, xóa cookie `refresh_token`, ghi log `TOKEN_REUSE_DETECTED` (`ALERT`, `CRITICAL`), trả `401 TOKEN_REUSE_DETECTED`. Nếu hợp lệ → đánh dấu token cũ `is_revoked=True`, cấp token mới cùng `token_family_id`, trả Access JWT mới + set cookie mới. |
+| `POST /api/auth/logout` | TV2 | Bearer JWT + Cookie | Thu hồi session hiện tại + refresh token tương ứng, xóa cookie, ghi log `LOGOUT` (`SUCCESS`, `INFO`). |
 | `GET /api/sessions` | TV2 | Bearer JWT | Trả danh sách các phiên đang hoạt động của chính user (nếu `ADMIN` có thể truyền `?all=true`). |
-| `DELETE /api/sessions/{sid}` | TV2 | Bearer JWT | Thu hồi phiên `sid` (chỉ chính chủ hoặc `ADMIN`), vô hiệu hóa mọi refresh token của phiên đó, ghi log `SESSION_REVOKED` (`WARN`). |
+| `DELETE /api/sessions/{sid}` | TV2 | Bearer JWT | Thu hồi phiên `sid` (chỉ chính chủ hoặc `ADMIN`), vô hiệu hóa mọi refresh token của phiên đó, ghi log `SESSION_REVOKED` (`SUCCESS`, `WARN`). Nếu xóa phiên user khác → `403 FORBIDDEN`, ghi log `SESSION_REVOKE_DENIED` (`DENIED`, `CRITICAL`). |
 | `GET /api/documents` | TV3 | Bearer JWT | Trả danh mục metadata (`id, title, classification, department`) để hiển thị danh sách (chưa trả `content`). |
-| `GET /api/documents/{id}` | TV3 | Bearer JWT (+ Header `X-Demo-IP` tùy chọn) | Gọi kiểm tra **RBAC+ABAC** từ TV2: `PUBLIC` ai cũng xem; `INTERNAL` cùng `department` hoặc `ADMIN`; `CONFIDENTIAL` chỉ `MANAGER` cùng `department` hoặc `ADMIN` (sai quyền $\rightarrow$ ghi log `IDOR_OR_FORBIDDEN` mức `CRITICAL` và trả `403 FORBIDDEN`). Nếu là `CONFIDENTIAL` **hoặc** `User-Agent` / `X-Demo-IP` khác lúc tạo phiên $\rightarrow$ gọi `require_step_up()`: kiểm tra `now - step_up_verified_at <= 180s`, nếu không thỏa $\rightarrow$ trả `403 STEP_UP_REQUIRED`. |
-| `GET /api/audit-logs` | TV3 | Bearer JWT (`ADMIN` only) | Trả danh sách log mới nhất, hỗ trợ lọc `?severity=CRITICAL&action=...` để FE tô đỏ cảnh báo. |
+| `GET /api/documents/{id}` | TV3 | Bearer JWT (+ Header `X-Demo-IP` tùy chọn) | Gọi kiểm tra **RBAC+ABAC** từ TV2: `PUBLIC` ai cũng xem; `INTERNAL` cùng `department` hoặc `ADMIN`; `CONFIDENTIAL` chỉ `MANAGER` cùng `department` hoặc `ADMIN` (sai quyền → ghi log `IDOR_OR_FORBIDDEN` mức `CRITICAL` và trả `403 FORBIDDEN`). Gọi `require_step_up(session, request, doc)`: nếu không thỏa → ghi log `STEP_UP_CHALLENGE` (`DENIED`, `WARN`) và trả `403 STEP_UP_REQUIRED`. Thành công → ghi log `DOC_ACCESS` (`SUCCESS`, `INFO`). |
+| `GET /api/audit-logs` | TV3 | Bearer JWT (`ADMIN` only) | Trả danh sách log mới nhất, hỗ trợ lọc `?severity=CRITICAL&action=...` để FE tô đỏ cảnh báo. Không phải `ADMIN` → `403 FORBIDDEN`, ghi log `UNAUTHORIZED_AUDIT_ACCESS` (`DENIED`, `CRITICAL`). |
+
+> **Lưu ý kỹ thuật bắt buộc cho TV2 khi xóa cookie ở nhánh `401` (`TOKEN_REUSE_DETECTED`, `SESSION_REVOKED`):** **Không** dùng `response.delete_cookie(...)` kèm `raise HTTPException(...)` vì FastAPI sẽ bỏ qua header `Set-Cookie` khi ném ngoại lệ. Phải trả trực tiếp `JSONResponse(status_code=401, content={"error_code": ..., "message": ...})` và gọi `resp.delete_cookie("refresh_token", path="/api/auth")` trên chính đối tượng `resp` đó.
+
+### Bảng khóa cứng `action`, `status`, `severity` cho `audit_logs`
+
+| `action` | `status` | `severity` | Nguồn ghi |
+| :--- | :--- | :--- | :--- |
+| `USER_REGISTER` | `SUCCESS` | `INFO` | TV1 (`POST /auth/register`) |
+| `LOGIN_SUCCESS` | `SUCCESS` | `INFO` | TV1 (`POST /auth/login`) |
+| `LOGIN_FAILED` | `DENIED` | `WARN` | TV1 (`POST /auth/login` sai mật khẩu lần 1–4 hoặc sai OTP) |
+| `ACCOUNT_LOCKED` | `DENIED` | `WARN` | TV1 (`POST /auth/login` sai >= 5 lần) |
+| `2FA_ENABLED` | `SUCCESS` | `INFO` | TV1 (`POST /auth/2fa/verify`) |
+| `STEP_UP_SUCCESS` | `SUCCESS` | `INFO` | TV1 (`POST /auth/step-up`) |
+| `STEP_UP_FAILED` | `DENIED` | `WARN` | TV1 (`POST /auth/step-up` nhập sai OTP) |
+| `LOGOUT` | `SUCCESS` | `INFO` | TV2 (`POST /auth/logout`) |
+| `SESSION_REVOKED` | `SUCCESS` | `WARN` | TV2 (`DELETE /sessions/{sid}`) |
+| `SESSION_REVOKE_DENIED` | `DENIED` | `CRITICAL` | TV2 (`DELETE /sessions/{sid}` xóa phiên user khác — IDOR) |
+| `TOKEN_REUSE_DETECTED` | `ALERT` | `CRITICAL` | TV2 (`POST /auth/refresh`) |
+| `DOC_ACCESS` | `SUCCESS` | `INFO` | TV3 (`GET /documents/{id}`) |
+| `STEP_UP_CHALLENGE` | `DENIED` | `WARN` | TV3 (`GET /documents/{id}`) |
+| `IDOR_OR_FORBIDDEN` | `DENIED` | `CRITICAL` | TV3 (`GET /documents/{id}`) |
+| `UNAUTHORIZED_AUDIT_ACCESS` | `DENIED` | `CRITICAL` | TV3 (`GET /audit-logs`) |
 
 ### Chữ ký hàm dùng chung bắt buộc (Stubs khóa từ Ngày 1)
 
 * Trong `backend/app/services/audit.py` (TV1 tạo khung, TV3 viết ruột):
 `write_audit_log(db: Session, action: str, status: str, severity: str, ip_address: str, user_agent: str, user_id: int | None = None, username: str | None = None, target: str | None = None, detail: str | None = None) -> None`
 * Trong `backend/app/dependencies.py` (TV1 tạo khung, TV2 viết ruột):
+`get_client_ip(request: Request) -> str` (mọi nơi cần lấy IP — Rate-Limit đăng nhập, tạo Session, kiểm tra Step-up, ghi Audit Log — đều dùng chung helper này theo thứ tự ưu tiên `request.headers.get("X-Demo-IP") or (request.client.host if request.client else "unknown")`).
 `get_current_session_user(request: Request, db: Session) -> tuple[User, UserSession]` (xác minh JWT **và** kiểm tra `session.is_active == True` trong DB để khi thu hồi phiên hoặc Token Reuse thì Access Token cũng lập tức mất hiệu lực!).
 `check_doc_access(user: User, doc: Document) -> bool`
-`require_step_up(session: UserSession, request: Request) -> None` (ném `HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...})` nếu chưa thỏa).
+`require_step_up(session: UserSession, request: Request, doc: Document) -> None` (**Cách A — Khóa cứng:** nếu `current_ip != session.ip_address` hoặc `current_ua != session.user_agent` → luôn ném `HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...})`, không tái sử dụng `step_up_verified_at` của ngữ cảnh cũ; cửa sổ ân hạn `180s` (`STEP_UP_TTL_SECONDS`) chỉ áp dụng cho tài liệu `CONFIDENTIAL` khi đang ở đúng ngữ cảnh `ip_address` và `user_agent` của phiên).
 
 ---
 
@@ -205,9 +230,10 @@ Mọi thành viên bắt buộc giữ các luật này khi dùng AI hỗ trợ:
 
 * **Cấm AI tự ý tắt bảo mật để "làm cho chạy được":** Không lưu Access Token hay Refresh Token vào `localStorage`/`sessionStorage`; không dùng `CORS allow_origins=["*"]` kèm credentials; không bỏ qua kiểm tra `session.is_active` trong `get_current_session_user`.
 * **Chống lỗi đồng thời (Race Condition) khi Refresh Token:** Trong `frontend/src/api/client.js`, TV4 phải viết interceptor có biến hàng đợi (`isRefreshing` + queue) để khi 2 request cùng gặp `401 TOKEN_EXPIRED`, Frontend chỉ gửi **duy nhất 1 lệnh** `POST /api/auth/refresh`, tránh tự kích hoạt nhầm cơ chế *Token Reuse Detection*.
-* **Demo đổi ngữ cảnh trên `localhost`:** Vì chạy cục bộ IP luôn là `127.0.0.1`, Backend lấy IP theo thứ tự ưu tiên `request.headers.get("X-Demo-IP") or request.client.host`. Nhờ vậy lúc demo chỉ cần mở trình duyệt khác (đổi User-Agent) hoặc gửi header `X-Demo-IP` là kích hoạt ngay Step-up Auth.
+* **Demo đổi ngữ cảnh & Rate-Limit trên `localhost`:** Mọi nơi cần lấy IP (Rate-Limit đăng nhập, tạo Session, kiểm tra Step-up, ghi Audit Log) đều gọi chung `get_client_ip(request)` theo thứ tự ưu tiên `request.headers.get("X-Demo-IP") or (request.client.host if request.client else "unknown")`. Nhờ vậy TV6 có thể truyền `X-Demo-IP` riêng ở Kịch bản 1 (Brute-force) mà không khóa `127.0.0.1` của các kịch bản chạy sau, và khi demo chỉ cần đổi `User-Agent` hoặc `X-Demo-IP` là kích hoạt ngay Step-up Auth.
+* **Xác minh TOTP cho kiểm thử liền mạch:** Dùng `pyotp.TOTP(secret).verify(otp_code, valid_window=1)` và **không chặn dùng lại mã OTP trong cùng chu kỳ 30s** để bộ `pytest` chạy liền mạch `2fa/verify` → `login` → `step-up`.
 * **Khóa tính năng (Feature Freeze) tối Ngày 5:** Ngày 6 chỉ sửa lỗi biên, đóng gói script reset DB sạch (`python seed.py --reset`), quay video dự phòng 1080p và lắp ráp Slide từ ảnh chụp thật của từng thành viên; Ngày 7 tổng duyệt đúng 15 phút (3 phút kiến trúc – 9 phút demo 5 bước – 3 phút đánh giá thực tế & hướng phát triển).
-* **4 điểm nêu thẳng trong phần Hạn chế & Hướng phát triển (khi bảo vệ):** (1) Chưa có mã khôi phục 2FA (*Recovery Codes*) khi mất điện thoại; (2) Khóa `totp_secret` trong DB bản production cần mã hóa AES-256-GCM với KMS riêng; (3) Cần cửa sổ ân hạn (*grace window*) ở server nếu người dùng mở nhiều tab trình duyệt đồng thời; (4) Triển khai thật cần HTTPS chuẩn (`COOKIE_SECURE=true`) sau Reverse Proxy tin cậy.
+* **5 điểm nêu thẳng trong phần Hạn chế & Hướng phát triển (khi bảo vệ):** (1) Chưa có mã khôi phục 2FA (*Recovery Codes*) khi mất điện thoại; (2) Khóa `totp_secret` trong DB bản production cần mã hóa AES-256-GCM với KMS riêng; (3) Cần cửa sổ ân hạn (*grace window*) ở server nếu người dùng mở nhiều tab trình duyệt đồng thời; (4) Triển khai thật cần HTTPS chuẩn (`COOKIE_SECURE=true`) sau Reverse Proxy tin cậy; (5) Bản production cần chặn phát lại mã OTP trong cùng cửa sổ 30s (lưu OTP/step đã dùng).
 
 ---
 
