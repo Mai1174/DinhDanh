@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+sqlalchemy>=2.0,<3.0
+pydantic>=2.0,<3.0
+argon2-cffi
+pyotp
+qrcode[pil]
+PyJWT
+python-dotenv
