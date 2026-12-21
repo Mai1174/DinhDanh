@@ -16,18 +16,6 @@ from app.schemas import ErrorCode
 logger = logging.getLogger(__name__)
 
 
-def get_client_ip(request: Request) -> str:
-    """Lấy IP dùng chung theo thứ tự ưu tiên X-Demo-IP -> request.client.host -> 'unknown'.
-
-    Mọi nơi cần lấy IP (Rate-Limit đăng nhập, tạo Session, kiểm tra Step-up, ghi Audit Log)
-    đều gọi helper này (Mục 5 & Mục 7).
-    """
-    demo_ip = request.headers.get("X-Demo-IP")
-    if demo_ip and demo_ip.strip():
-        return demo_ip.strip()[:64]
-    return (request.client.host if request.client else "unknown")[:64]
-
-
 def get_current_session_user(
     request: Request,
     db: Session = Depends(get_db),
@@ -76,12 +64,15 @@ def require_step_up(session: UserSession, request: Request, doc: Document) -> No
     """Bắt buộc xác thực nâng cao (Step-up OTP) theo ngữ cảnh IP/UA và loại tài liệu (Cách A).
 
     TODO (TV2):
-    - Lấy current_ip = get_client_ip(request) và current_ua = request.headers.get("user-agent") or "unknown".
-    - Nếu current_ip != session.ip_address hoặc current_ua != session.user_agent ->
-      luôn ném HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...})
-      (không tái sử dụng step_up_verified_at của ngữ cảnh IP/UA cũ).
-    - Cửa sổ ân hạn STEP_UP_TTL_SECONDS (180s) chỉ áp dụng cho doc.classification == "CONFIDENTIAL"
-      khi đang ở đúng ngữ cảnh ip_address và user_agent của phiên.
+    1. Lấy current_ip = get_client_ip(request) và current_ua = get_user_agent(request)
+       từ app.utils.request.
+    2. Đổi ngữ cảnh (current_ip != session.ip_address hoặc current_ua != session.user_agent):
+       luôn ném HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...})
+       (không tái sử dụng step_up_verified_at của ngữ cảnh IP/UA cũ).
+    3. Tài liệu CONFIDENTIAL (trên đúng IP/UA phiên gốc):
+       kiểm tra session.step_up_verified_at != None và
+       (utcnow() - session.step_up_verified_at).total_seconds() <= STEP_UP_TTL_SECONDS (180s);
+       quá hạn hoặc None -> ném HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...}).
     """
     logger.info(
         "[STUB] require_step_up called: session_id=%s, doc_id=%s, path=%s",

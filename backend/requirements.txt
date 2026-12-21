@@ -7,5 +7,3 @@ pyotp
 qrcode[pil]
 PyJWT
 python-dotenv
-pytest
-httpx

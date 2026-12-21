@@ -6,17 +6,16 @@ Thuộc sở hữu: TV1 (Tech Lead).
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request, status
+from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from app import models  # noqa: F401 - Đảm bảo models được đăng ký với Base.metadata
+from app import models  # noqa: F401 - Đảm bảo toàn bộ 6 models được đăng ký với Base.metadata
 from app.config import settings
 from app.database import Base, engine
 from app.routers import audit, auth, documents, sessions
-from app.schemas import ErrorCode
 
 logger = logging.getLogger(__name__)
 
@@ -44,18 +43,11 @@ app.add_middleware(
 )
 
 
-_DEFAULT_ERROR_CODE_BY_STATUS: dict[int, str] = {
-    status.HTTP_401_UNAUTHORIZED: ErrorCode.INVALID_CREDENTIALS.value,
-    status.HTTP_403_FORBIDDEN: ErrorCode.FORBIDDEN.value,
-    status.HTTP_429_TOO_MANY_REQUESTS: ErrorCode.ACCOUNT_LOCKED.value,
-}
-
-
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(
     _request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    """Chuẩn hóa mọi HTTPException về dạng {"error_code": ..., "message": ...} (Mục 5)."""
+    """Chuẩn hóa mọi HTTPException về top-level {"error_code", "message"} (Mục 5)."""
     if (
         isinstance(exc.detail, dict)
         and "error_code" in exc.detail
@@ -66,11 +58,8 @@ async def http_exception_handler(
             "message": exc.detail["message"],
         }
     else:
-        error_code = _DEFAULT_ERROR_CODE_BY_STATUS.get(
-            exc.status_code, f"HTTP_{exc.status_code}"
-        )
         payload = {
-            "error_code": error_code,
+            "error_code": "HTTP_ERROR",
             "message": str(exc.detail),
         }
     return JSONResponse(status_code=exc.status_code, content=payload)
@@ -80,11 +69,11 @@ async def http_exception_handler(
 async def validation_exception_handler(
     _request: Request, _exc: RequestValidationError
 ) -> JSONResponse:
-    """Chuẩn hóa lỗi validation 422 về định dạng lỗi thống nhất (Mục 5)."""
+    """Chuẩn hóa lỗi validation 422 về định dạng thống nhất (dùng status_code=422 trực tiếp)."""
     return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        status_code=422,
         content={
-            "error_code": f"HTTP_{status.HTTP_422_UNPROCESSABLE_CONTENT}",
+            "error_code": "VALIDATION_ERROR",
             "message": "Dữ liệu đầu vào không hợp lệ",
         },
     )
@@ -94,12 +83,12 @@ async def validation_exception_handler(
 async def unhandled_exception_handler(
     _request: Request, exc: Exception
 ) -> JSONResponse:
-    """Bắt lỗi không mong muốn (500) theo định dạng lỗi thống nhất."""
+    """Bắt lỗi không mong muốn (500) mà không lộ stack trace ra client."""
     logger.exception("Unhandled server error: %s", exc)
     return JSONResponse(
-        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        status_code=500,
         content={
-            "error_code": f"HTTP_{status.HTTP_500_INTERNAL_SERVER_ERROR}",
+            "error_code": "INTERNAL_SERVER_ERROR",
             "message": "Lỗi hệ thống nội bộ",
         },
     )

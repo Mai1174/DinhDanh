@@ -176,3 +176,18 @@ class AuditLog(Base):
     )
 
     user: Mapped["User | None"] = relationship(back_populates="audit_logs")
+
+
+class IPLoginAttempt(Base):
+    """Bảng ip_login_attempts: bộ đếm đăng nhập sai và khóa tạm theo IP nguồn."""
+
+    __tablename__ = "ip_login_attempts"
+
+    ip_address: Mapped[str] = mapped_column(String(64), primary_key=True)
+    failed_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
+    )
