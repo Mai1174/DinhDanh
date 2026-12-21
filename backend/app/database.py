@@ -3,25 +3,27 @@
 Thuộc sở hữu: TV1 (Tech Lead).
 """
 
+import os
 from collections.abc import Generator
-from pathlib import Path
 
 from sqlalchemy import create_engine, event
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-from app.config import settings
+from app.config import BASE_DIR, settings
 
 
 def _ensure_sqlite_dir(database_url: str) -> None:
-    """Đảm bảo thư mục chứa file SQLite tồn tại trước khi kết nối."""
+    """Tự động tạo thư mục backend/data và thư mục chứa file SQLite trước khi kết nối."""
+    (BASE_DIR / "data").mkdir(parents=True, exist_ok=True)
     prefix = "sqlite:///"
     if not database_url.startswith(prefix):
         return
     db_path_str = database_url[len(prefix):]
     if db_path_str and db_path_str != ":memory:":
-        db_path = Path(db_path_str)
-        db_path.parent.mkdir(parents=True, exist_ok=True)
+        db_dir = os.path.dirname(db_path_str)
+        if db_dir:
+            os.makedirs(db_dir, exist_ok=True)
 
 
 _ensure_sqlite_dir(settings.DATABASE_URL)

@@ -1,14 +1,14 @@
 """Router xác thực & 2FA (/api/auth).
 
 Thuộc sở hữu: TV1 (nhánh feat/tv1-auth).
-Endpoints TV1 triển khai theo Mục 5:
+Endpoints TV1 triển khai theo Mục 5 (v3):
 - POST /api/auth/register
 - POST /api/auth/login
 - POST /api/auth/2fa/setup
 - POST /api/auth/2fa/verify
 - POST /api/auth/step-up
 
-(POST /api/auth/refresh & POST /api/auth/logout: TV2 sở hữu và triển khai ở nhánh feat/tv2-session-authz)
+(POST /api/auth/refresh & POST /api/auth/logout: TV2 sở hữu ở nhánh feat/tv2-session-authz)
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -25,7 +25,9 @@ from app.schemas import (
     AuditStatus,
     ErrorCode,
     LoginRequest,
+    LoginRequires2FAResponse,
     LoginResponse,
+    LoginSuccessResponse,
     OTPCodeRequest,
     RegisterRequest,
     StepUpResponse,
@@ -35,6 +37,7 @@ from app.schemas import (
 )
 from app.services import auth_service
 from app.services.audit import write_audit_log
+from app.utils.request import get_client_ip, get_user_agent
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -58,11 +61,23 @@ def register(
     db: Session = Depends(get_db),
 ) -> UserOut:
     """Đăng ký tài khoản mới: băm mật khẩu Argon2id và ghi log USER_REGISTER (INFO)."""
-    ip_address = auth_service.get_client_ip(request)
-    user_agent = auth_service.get_user_agent(request)
+    ip_address = get_client_ip(request)
+    user_agent = get_user_agent(request)
     username = body.username.strip()
 
     if not username:
+        write_audit_log(
+            db=db,
+            action="USER_REGISTER",
+            status=AuditStatus.DENIED.value,
+            severity=AuditSeverity.WARN.value,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            username=body.username,
+            target="username:empty",
+            detail="Tên đăng nhập trống",
+        )
+        db.commit()
         _raise_error(
             status.HTTP_400_BAD_REQUEST,
             ErrorCode.INVALID_CREDENTIALS,
@@ -105,6 +120,18 @@ def register(
         db.flush()
     except IntegrityError:
         db.rollback()
+        write_audit_log(
+            db=db,
+            action="USER_REGISTER",
+            status=AuditStatus.DENIED.value,
+            severity=AuditSeverity.WARN.value,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            username=username,
+            target=f"username:{username}",
+            detail="Tên đăng nhập đã tồn tại (IntegrityError)",
+        )
+        db.commit()
         _raise_error(
             status.HTTP_409_CONFLICT,
             ErrorCode.FORBIDDEN,
@@ -135,18 +162,18 @@ def login(
     response: Response,
     db: Session = Depends(get_db),
 ) -> LoginResponse:
-    """Đăng nhập: chống brute-force theo user & IP, kiểm tra 2FA TOTP, cấp phiên + JWT + cookie."""
-    ip_address = auth_service.get_client_ip(request)
-    user_agent = auth_service.get_user_agent(request)
+    """Đăng nhập theo quy tắc khóa cứng v3 (users OR ip_login_attempts; lần 5 -> 401 + khóa, lần 6+ -> 429)."""
+    ip_address = get_client_ip(request)
+    user_agent = get_user_agent(request)
     now = auth_service.utcnow()
     username = body.username.strip()
 
     user = db.scalar(select(User).where(User.username == username))
 
-    # 1. Kiểm tra khóa tài khoản / khóa IP trước khi kiểm tra mật khẩu
-    pair_or_ip_locked = auth_service.is_ip_or_pair_locked(username, ip_address, now)
-    user_locked = user is not None and auth_service.is_user_locked(user, now)
-    if pair_or_ip_locked or user_locked:
+    # 1. Từ lần thứ 6 trở đi (đang trong cửa sổ khóa 5 phút của user HOẶC IP): chặn ngay trước khi check mật khẩu
+    ip_currently_locked = auth_service.is_ip_locked(db, ip_address, now)
+    user_currently_locked = user is not None and auth_service.is_user_locked(user, now)
+    if ip_currently_locked or user_currently_locked:
         write_audit_log(
             db=db,
             action="ACCOUNT_LOCKED",
@@ -156,7 +183,7 @@ def login(
             user_agent=user_agent,
             user_id=user.id if user is not None else None,
             username=username,
-            target=f"user:{user.id}" if user is not None else f"username:{username}",
+            target=f"user:{user.id}" if user is not None else f"ip:{ip_address}",
             detail="Tài khoản hoặc IP đang bị tạm khóa do nhập sai nhiều lần",
         )
         db.commit()
@@ -174,13 +201,14 @@ def login(
         password_valid = auth_service.verify_password(user.password_hash, body.password)
 
     if not password_valid or user is None:
-        ip_locked = auth_service.record_failed_ip_attempts(username, ip_address, now)
+        ip_locked_now = auth_service.record_failed_ip_attempt(db, ip_address, now)
         user_locked_now = (
             auth_service.record_failed_user_attempt(user, now)
             if user is not None
             else False
         )
-        if ip_locked or user_locked_now:
+        if ip_locked_now or user_locked_now:
+            # Lần sai thứ 5: kích hoạt khóa 5 phút & ghi ACCOUNT_LOCKED, vẫn trả 401 INVALID_CREDENTIALS
             write_audit_log(
                 db=db,
                 action="ACCOUNT_LOCKED",
@@ -190,32 +218,26 @@ def login(
                 user_agent=user_agent,
                 user_id=user.id if user is not None else None,
                 username=username,
+                target=f"user:{user.id}" if user is not None else f"ip:{ip_address}",
+                detail=f"Kích hoạt khóa {settings.LOCKOUT_MINUTES} phút ở lần sai thứ {settings.MAX_FAILED_LOGIN_ATTEMPTS}",
+            )
+        else:
+            write_audit_log(
+                db=db,
+                action="LOGIN_FAILED",
+                status=AuditStatus.DENIED.value,
+                severity=AuditSeverity.WARN.value,
+                ip_address=ip_address,
+                user_agent=user_agent,
+                user_id=user.id if user is not None else None,
+                username=username,
                 target=f"user:{user.id}" if user is not None else f"username:{username}",
-                detail=f"Khóa {settings.LOCKOUT_MINUTES} phút sau {settings.MAX_FAILED_LOGIN_ATTEMPTS} lần đăng nhập sai",
+                detail=(
+                    f"Sai mật khẩu (lần {user.failed_login_attempts}/{settings.MAX_FAILED_LOGIN_ATTEMPTS})"
+                    if user is not None
+                    else "Tài khoản không tồn tại hoặc sai mật khẩu"
+                ),
             )
-            db.commit()
-            _raise_error(
-                status.HTTP_429_TOO_MANY_REQUESTS,
-                ErrorCode.ACCOUNT_LOCKED,
-                f"Nhập sai quá {settings.MAX_FAILED_LOGIN_ATTEMPTS} lần. Tài khoản đã bị khóa {settings.LOCKOUT_MINUTES} phút",
-            )
-
-        write_audit_log(
-            db=db,
-            action="LOGIN_FAILED",
-            status=AuditStatus.DENIED.value,
-            severity=AuditSeverity.WARN.value,
-            ip_address=ip_address,
-            user_agent=user_agent,
-            user_id=user.id if user is not None else None,
-            username=username,
-            target=f"user:{user.id}" if user is not None else f"username:{username}",
-            detail=(
-                f"Sai mật khẩu (lần {user.failed_login_attempts}/{settings.MAX_FAILED_LOGIN_ATTEMPTS})"
-                if user is not None
-                else "Tài khoản không tồn tại hoặc sai mật khẩu"
-            ),
-        )
         db.commit()
         _raise_error(
             status.HTTP_401_UNAUTHORIZED,
@@ -223,23 +245,17 @@ def login(
             "Tên đăng nhập hoặc mật khẩu không đúng",
         )
 
-    # 3. Nếu đã bật 2FA: yêu cầu và xác minh mã TOTP 6 số
+    # 3. Đã bật 2FA: thiếu otp_code -> 200 {"requires_2fa": true} (không tăng đếm sai, chưa cấp token)
     if user.is_2fa_enabled:
         if not body.otp_code or not body.otp_code.strip():
-            # Mật khẩu đúng, chỉ thiếu OTP -> không tăng đếm lỗi
             db.commit()
-            temp_token = auth_service.create_temp_2fa_token(user=user, now=now)
-            return LoginResponse(
-                requires_2fa=True,
-                temp_token=temp_token,
-                error_code=ErrorCode.TOTP_REQUIRED,
-                message="Vui lòng nhập mã OTP 6 số từ Google Authenticator",
-            )
+            return LoginRequires2FAResponse(requires_2fa=True)
 
         if not auth_service.verify_totp(user.totp_secret, body.otp_code):
-            ip_locked = auth_service.record_failed_ip_attempts(username, ip_address, now)
+            ip_locked_now = auth_service.record_failed_ip_attempt(db, ip_address, now)
             user_locked_now = auth_service.record_failed_user_attempt(user, now)
-            if ip_locked or user_locked_now:
+            if ip_locked_now or user_locked_now:
+                # Lần sai thứ 5 (sai OTP): kích hoạt khóa 5 phút & ghi ACCOUNT_LOCKED, vẫn trả 401 INVALID_TOTP
                 write_audit_log(
                     db=db,
                     action="ACCOUNT_LOCKED",
@@ -250,27 +266,21 @@ def login(
                     user_id=user.id,
                     username=user.username,
                     target=f"user:{user.id}",
-                    detail=f"Khóa {settings.LOCKOUT_MINUTES} phút do nhập sai OTP quá ngưỡng",
+                    detail=f"Kích hoạt khóa {settings.LOCKOUT_MINUTES} phút do nhập sai OTP quá ngưỡng",
                 )
-                db.commit()
-                _raise_error(
-                    status.HTTP_429_TOO_MANY_REQUESTS,
-                    ErrorCode.ACCOUNT_LOCKED,
-                    f"Nhập sai quá {settings.MAX_FAILED_LOGIN_ATTEMPTS} lần. Tài khoản đã bị khóa {settings.LOCKOUT_MINUTES} phút",
+            else:
+                write_audit_log(
+                    db=db,
+                    action="INVALID_TOTP",
+                    status=AuditStatus.DENIED.value,
+                    severity=AuditSeverity.WARN.value,
+                    ip_address=ip_address,
+                    user_agent=user_agent,
+                    user_id=user.id,
+                    username=user.username,
+                    target=f"user:{user.id}",
+                    detail="Mã OTP đăng nhập không hợp lệ",
                 )
-
-            write_audit_log(
-                db=db,
-                action="LOGIN_INVALID_TOTP",
-                status=AuditStatus.DENIED.value,
-                severity=AuditSeverity.WARN.value,
-                ip_address=ip_address,
-                user_agent=user_agent,
-                user_id=user.id,
-                username=user.username,
-                target=f"user:{user.id}",
-                detail="Mã OTP đăng nhập không hợp lệ",
-            )
             db.commit()
             _raise_error(
                 status.HTTP_401_UNAUTHORIZED,
@@ -278,9 +288,9 @@ def login(
                 "Mã OTP không hợp lệ hoặc đã hết hạn",
             )
 
-    # 4. Đăng nhập thành công: reset bộ đếm lỗi, tạo session + JWT + cookie refresh_token
+    # 4. Đăng nhập thành công: reset CẢ 2 bộ đếm (user & IP), tạo session + JWT + cookie refresh_token
     auth_service.reset_failed_user_attempts(user)
-    auth_service.reset_failed_ip_attempts(username, ip_address)
+    auth_service.reset_failed_ip_attempts(db, ip_address)
 
     session, access_token, raw_refresh_token = auth_service.issue_session_and_tokens(
         db=db,
@@ -306,10 +316,9 @@ def login(
     db.commit()
     db.refresh(user)
 
-    return LoginResponse(
+    return LoginSuccessResponse(
         access_token=access_token,
         token_type="bearer",
-        requires_2fa=False,
         user=UserOut.model_validate(user),
     )
 
@@ -320,10 +329,9 @@ def setup_2fa(
     current: tuple[User, UserSession] = Depends(get_current_session_user),
     db: Session = Depends(get_db),
 ) -> TwoFASetupResponse:
-    """Sinh totp_secret mới và ảnh QR Base64 để quét bằng Google Authenticator."""
-    user, session = current
-    ip_address = auth_service.get_client_ip(request)
-    user_agent = auth_service.get_user_agent(request)
+    """Sinh và lưu tạm totp_secret (giữ nguyên is_2fa_enabled=False), trả {secret, qr_base64}."""
+    user, _session = current
+    _ = get_client_ip(request), get_user_agent(request)
 
     secret = auth_service.generate_totp_secret()
     user.totp_secret = secret
@@ -331,19 +339,6 @@ def setup_2fa(
 
     provisioning_uri = auth_service.get_totp_provisioning_uri(secret, user.username)
     qr_base64 = auth_service.generate_qr_base64(provisioning_uri)
-
-    write_audit_log(
-        db=db,
-        action="2FA_SETUP",
-        status=AuditStatus.SUCCESS.value,
-        severity=AuditSeverity.INFO.value,
-        ip_address=ip_address,
-        user_agent=user_agent,
-        user_id=user.id,
-        username=user.username,
-        target=f"session:{session.id}",
-        detail="Đã sinh khóa bí mật TOTP mới chờ xác minh",
-    )
     db.commit()
 
     return TwoFASetupResponse(secret=secret, qr_base64=qr_base64)
@@ -358,10 +353,23 @@ def verify_2fa(
 ) -> TwoFAVerifyResponse:
     """Xác minh OTP hợp lệ và bật is_2fa_enabled=True, ghi log 2FA_ENABLED (INFO)."""
     user, _session = current
-    ip_address = auth_service.get_client_ip(request)
-    user_agent = auth_service.get_user_agent(request)
+    ip_address = get_client_ip(request)
+    user_agent = get_user_agent(request)
 
     if not user.totp_secret:
+        write_audit_log(
+            db=db,
+            action="INVALID_TOTP",
+            status=AuditStatus.DENIED.value,
+            severity=AuditSeverity.WARN.value,
+            ip_address=ip_address,
+            user_agent=user_agent,
+            user_id=user.id,
+            username=user.username,
+            target=f"user:{user.id}",
+            detail="Chưa khởi tạo 2FA trước khi xác minh",
+        )
+        db.commit()
         _raise_error(
             status.HTTP_400_BAD_REQUEST,
             ErrorCode.INVALID_TOTP,
@@ -371,7 +379,7 @@ def verify_2fa(
     if not auth_service.verify_totp(user.totp_secret, body.otp_code):
         write_audit_log(
             db=db,
-            action="2FA_VERIFY_FAILED",
+            action="INVALID_TOTP",
             status=AuditStatus.DENIED.value,
             severity=AuditSeverity.WARN.value,
             ip_address=ip_address,
@@ -416,16 +424,16 @@ def step_up(
     current: tuple[User, UserSession] = Depends(get_current_session_user),
     db: Session = Depends(get_db),
 ) -> StepUpResponse:
-    """Xác minh OTP nâng cao -> cập nhật session.step_up_verified_at = now(), ghi log STEP_UP_SUCCESS."""
+    """Xác minh OTP nâng cao -> cập nhật step_up_verified_at, ip_address và user_agent của phiên."""
     user, session = current
-    ip_address = auth_service.get_client_ip(request)
-    user_agent = auth_service.get_user_agent(request)
+    ip_address = get_client_ip(request)
+    user_agent = get_user_agent(request)
     now = auth_service.utcnow()
 
     if not user.is_2fa_enabled or not user.totp_secret:
         write_audit_log(
             db=db,
-            action="STEP_UP_DENIED",
+            action="INVALID_TOTP",
             status=AuditStatus.DENIED.value,
             severity=AuditSeverity.WARN.value,
             ip_address=ip_address,
@@ -438,14 +446,14 @@ def step_up(
         db.commit()
         _raise_error(
             status.HTTP_403_FORBIDDEN,
-            ErrorCode.TOTP_REQUIRED,
+            ErrorCode.FORBIDDEN,
             "Bạn cần bật xác thực 2 lớp (2FA) trước khi xác thực nâng cao để mở tài liệu Mật",
         )
 
     if not auth_service.verify_totp(user.totp_secret, body.otp_code):
         write_audit_log(
             db=db,
-            action="STEP_UP_FAILED",
+            action="INVALID_TOTP",
             status=AuditStatus.DENIED.value,
             severity=AuditSeverity.WARN.value,
             ip_address=ip_address,
@@ -462,7 +470,10 @@ def step_up(
             "Mã OTP xác thực nâng cao không hợp lệ hoặc đã hết hạn",
         )
 
+    # Vá lỗi vòng lặp vô hạn khi đổi ngữ cảnh: cập nhật đồng thời step_up_verified_at, ip_address, user_agent
     session.step_up_verified_at = now
+    session.ip_address = ip_address
+    session.user_agent = user_agent
     session.last_seen_at = now
 
     write_audit_log(
