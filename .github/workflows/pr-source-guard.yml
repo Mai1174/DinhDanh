@@ -1,0 +1,38 @@
+# Chặn PR đi thẳng vào `main` từ nhánh cá nhân.
+#
+# Luật dự án (PROJECT_SPEC.md Mục 6): mọi công việc hằng ngày đi vào `dev`;
+# `main` CHỈ nhận PR đi ra từ `dev`.
+#
+# Tại sao cần workflow này thay vì chỉ dựa vào branch protection:
+# GitHub branch protection có thể BẮT BUỘC "phải mở PR" nhưng KHÔNG có tùy chọn
+# "PR phải đến từ nhánh dev". Job dưới đây lấp đúng khoảng trống đó.
+#
+# Cách kích hoạt: bật required status check `pr-source-guard` trong cấu hình
+# bảo vệ nhánh main (đã thực hiện bằng script scripts/setup_branch_protection.py).
+
+name: PR source guard
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  pr-source-guard:
+    name: PR nguồn phải là dev
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kiểm tra nhánh nguồn
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+        run: |
+          echo "PR nguồn: '$HEAD_REF' -> đích: 'main'"
+          if [ "$HEAD_REF" != "dev" ]; then
+            echo "::error::PR vào main phải có nguồn là 'dev' (nhận được '$HEAD_REF')."
+            echo "::error::Hãy merge nhánh của bạn vào dev trước, rồi mở PR dev -> main."
+            exit 1
+          fi
+          echo "OK: PR từ dev vào main được phép."
