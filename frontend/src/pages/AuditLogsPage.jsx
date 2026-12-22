@@ -49,11 +49,11 @@ export default function AuditLogsPage() {
   const [error, setError] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(false);
   const [lastLoaded, setLastLoaded] = useState(null);
-  const inFlight = useRef(false);
+  const latestRequest = useRef(0);
 
   const loadLogs = useCallback(async () => {
-    if (!isAdmin || inFlight.current) return; // tránh chồng request khi tự cập nhật
-    inFlight.current = true;
+    if (!isAdmin) return;
+    const requestId = ++latestRequest.current; // chỉ nhận kết quả của lần gọi mới nhất
     setLoading(true);
     setError("");
     try {
@@ -65,10 +65,12 @@ export default function AuditLogsPage() {
       params.limit = PAGE_LIMIT;
       params.offset = 0;
       const res = await api.get("/audit-logs", { params });
+      if (requestId !== latestRequest.current) return;
       const data = Array.isArray(res.data) ? res.data : res.data?.logs ?? res.data?.items ?? [];
       setLogs(data);
       setLastLoaded(new Date());
     } catch (err) {
+      if (requestId !== latestRequest.current) return;
       if (err?.response?.status === 403) {
         setAutoRefresh(false);
         setError("Bạn không có quyền Quản trị để xem nhật ký kiểm toán.");
@@ -76,8 +78,7 @@ export default function AuditLogsPage() {
         setError(errorMessage(err, "Không tải được nhật ký kiểm toán."));
       }
     } finally {
-      inFlight.current = false;
-      setLoading(false);
+      if (requestId === latestRequest.current) setLoading(false);
     }
   }, [isAdmin, severity, action, username]);
 

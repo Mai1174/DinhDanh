@@ -160,7 +160,9 @@ export default function SessionsPage() {
                   {isCurrent && <span style={styles.badge}>Phiên hiện tại</span>}
                 </td>
                 {isAdmin && (
-                  <td style={styles.td}>{s.username ?? s.user?.username ?? `#${s.user_id}`}</td>
+                  <td style={styles.td}>
+                    {s.username ?? (s.user_id === user?.id ? user?.username : `#${s.user_id}`)}
+                  </td>
                 )}
                 <td style={styles.td}>{s.ip_address || "—"}</td>
                 <td style={styles.td} title={s.user_agent}>{shortUA(s.user_agent)}</td>
