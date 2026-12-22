@@ -165,7 +165,7 @@ Mọi phản hồi lỗi `4xx/5xx` trả trực tiếp ở top-level (không b�
 
 | Method & URL | Chủ sở hữu | Input / Cookie | Output & Logic bảo mật bắt buộc |
 | --- | --- | --- | --- |
-| `POST /api/auth/register` | TV1 | `{username, password, role, department}` | Băm mật khẩu `Argon2id`. Tạo user, ghi log `USER_REGISTER` (`INFO`). |
+| `POST /api/auth/register` | TV1 | Bearer JWT (`ADMIN` only) + `{username, password, role, department}` | Chỉ `ADMIN` được tạo tài khoản mới (không có token → `401`; khác `ADMIN` → ghi log `IDOR_OR_FORBIDDEN` mức `CRITICAL` và trả `403 FORBIDDEN`). Hợp lệ → băm mật khẩu `Argon2id`, tạo user, ghi log `USER_REGISTER` (`INFO`). |
 | `POST /api/auth/login` | TV1 | `{username, password, otp_code?}` | Áp dụng quy tắc Rate-Limit & Lockout ở Mục 5.3. Nếu bật 2FA mà thiếu `otp_code` → trả HTTP `200 {"requires_2fa": true}` (không cấp token, không tăng bộ đếm sai). Đúng hết → reset cả 2 bộ đếm sai, gọi `create_session_and_tokens(db, user, ip, ua)` của TV2 tạo Session + Access JWT + set cookie `refresh_token` (`HttpOnly`, `SameSite=Strict`, `path="/api/auth"`), ghi log `LOGIN_SUCCESS`. |
 | `POST /api/auth/2fa/setup` | TV1 | Bearer JWT | Nếu tài khoản đã bật 2FA (`is_2fa_enabled = True`) → trả `403 FORBIDDEN` (chống hạ cấp tắt 2FA). Nếu chưa bật → sinh và lưu tạm `totp_secret` (**giữ nguyên `is_2fa_enabled = False`**), trả `{secret, qr_base64}`. |
 | `POST /api/auth/2fa/verify` | TV1 | Bearer JWT + `{otp_code}` | Xác minh OTP (`valid_window=1`). Đúng → bật `is_2fa_enabled = True`, ghi log `2FA_ENABLED`. Sai → trả `401 INVALID_TOTP`, ghi log `INVALID_TOTP`, giữ `is_2fa_enabled = False`. |
@@ -185,7 +185,7 @@ Mọi phản hồi lỗi `4xx/5xx` trả trực tiếp ở top-level (không b�
 - **Lần sai thứ 5:** Kích hoạt khóa 5 phút và ghi log `ACCOUNT_LOCKED`, nhưng **vẫn trả `401`** (`INVALID_CREDENTIALS` hoặc `INVALID_TOTP`).
 - **Từ lần thứ 6 trở đi (trong cửa sổ khóa 5 phút):** Chặn ngay **trước khi** kiểm tra mật khẩu (kể cả nhập đúng mật khẩu), ghi log `ACCOUNT_LOCKED` và trả `429 ACCOUNT_LOCKED`.
 - **Username không tồn tại:** Vẫn trả `401 INVALID_CREDENTIALS`, vẫn tăng bộ đếm IP và ghi log `LOGIN_FAILED`.
-- **TOTP:** Dùng `pyotp.TOTP(secret).verify(otp_code, valid_window=1)` và **không chặn dùng lại mã OTP trong cùng chu kỳ 30s** để bộ `pytest` chạy liền mạch `2fa/verify` → `login` → `step-up`.
+- **TOTP & chống brute-force OTP:** Dùng `pyotp.TOTP(secret).verify(otp_code, valid_window=1)` và **không chặn dùng lại mã OTP trong cùng chu kỳ 30s** để bộ `pytest` chạy liền mạch `2fa/verify` → `login` → `step-up`. Quy tắc khóa kép 5 lần sai (`users OR ip_login_attempts` → khóa `LOCKOUT_MINUTES` phút → `429 ACCOUNT_LOCKED`) áp dụng đồng bộ cho cả OTP tại `POST /api/auth/login`, `POST /api/auth/2fa/verify`, và `POST /api/auth/step-up` (nhập đúng OTP sẽ reset cả 2 bộ đếm sai).
 
 ### 5.4. Thứ tự kiểm tra 6 bước cho `POST /api/auth/refresh` (TV2)
 
