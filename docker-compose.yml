@@ -1,0 +1,50 @@
+# Chạy toàn hệ thống bằng một lệnh:  docker compose up
+#   Giao diện: http://localhost:5173      API: http://localhost:8000/docs
+# Reset dữ liệu mẫu:  docker compose exec backend python seed.py --reset
+#
+# Thuộc sở hữu: TV3 (nhánh feat/tv3-docs-audit).
+
+services:
+  backend:
+    image: python:3.11-slim
+    working_dir: /workspace/backend
+    # seed.py không kèm --reset chỉ thêm dữ liệu còn thiếu, nên khởi động lại không mất dữ liệu
+    command: >
+      sh -c "pip install -r requirements.txt
+      && python seed.py
+      && exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
+    environment:
+      PYTHONDONTWRITEBYTECODE: "1"
+      PIP_ROOT_USER_ACTION: ignore
+    volumes:
+      - .:/workspace # gắn cả repo để config.py đọc được .env ở thư mục gốc
+      - backend_data:/workspace/backend/data # DB riêng, không đụng app.db đang chạy ngoài Docker
+      - pip_cache:/root/.cache/pip
+    ports:
+      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:5173:5173" # cổng của frontend, vì hai dịch vụ dùng chung mạng
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/api/health')"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 180s # lần đầu phải tải thư viện
+
+  frontend:
+    image: node:22-slim
+    working_dir: /workspace/frontend
+    command: sh -c "npm ci && exec npm run dev -- --host 0.0.0.0"
+    # Dùng chung mạng với backend để proxy /api -> localhost:8000 trong vite.config.js (TV4)
+    # chạy đúng cả trong lẫn ngoài Docker, không cần cấu hình riêng.
+    network_mode: "service:backend"
+    volumes:
+      - ./frontend:/workspace/frontend
+      - frontend_modules:/workspace/frontend/node_modules # không ghi đè node_modules của Windows
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  backend_data:
+  pip_cache:
+  frontend_modules:
