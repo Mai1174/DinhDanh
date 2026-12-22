@@ -28,7 +28,7 @@ Sau đó mới đọc `PROJECT_SPEC.md`, đọc các file khung liên quan, rồ
 
 1. **Cấm** bắt đầu sửa code khi chưa chạy `git merge origin/dev` ở bước trên. Nếu bạn là AI đang được giao việc mà chưa thấy lệnh này trong ngữ cảnh, **hãy chạy nó trước và báo lại người dùng**.
 2. **Cấm** sửa file ngoài danh sách sở hữu ở Mục 3. Seam giữa các tầng (schemas, models, chữ ký service, error_code, cookie, JWT claims) do TV1 giữ; cần thay đổi thì mở issue/PR cho TV1, không tự sửa.
-3. **Cấm** merge thẳng vào `main`. `main` chỉ nhận bản hoàn thiện cuối đã xanh toàn bộ `pytest` (Mục 6).
+3. **Cấm** merge thẳng vào `main`. `main` chỉ nhận bản hoàn thiện cuối đã xanh toàn bộ `pytest` (Mục 6). **Mọi PR đều phải nhắm vào `dev`; `main` chỉ nhận PR đi ra từ `dev`** — xem bảng luật PR ở Mục 6.
 
 **Kiểm tra nhanh trước khi commit:** `git log --oneline origin/dev..HEAD` phải rỗng hoặc chỉ chứa commit của chính bạn; `git log --oneline HEAD..origin/dev` phải rỗng (không còn commit dev nào bạn chưa có).
 
@@ -234,6 +234,21 @@ Mọi phản hồi lỗi `4xx/5xx` trả trực tiếp ở top-level (không b�
 - `dev`: Nhánh tích hợp hằng ngày.
 - **6 nhánh cá nhân:** `feat/tv1-auth`, `feat/tv2-session-authz`, `feat/tv3-docs-audit`, `feat/tv4-fe-user`, `feat/tv5-fe-admin`, `feat/tv6-qa-demo`.
 - **Chu kỳ hằng ngày:** `git fetch origin && git merge origin/dev` → code chỉ trong file mình sở hữu → commit & push lên nhánh riêng → mở PR vào **`dev`** trước 22h để TV1 duyệt và merge.
+
+#### 🔒 Luật PR (bắt buộc, không có ngoại lệ)
+
+> **Mọi PR đều phải nhắm vào `dev`. `main` chỉ nhận PR đi ra từ `dev`.**
+
+| Nhánh nguồn | Được mở PR vào | Ghi chú |
+| --- | --- | --- |
+| `feat/tv1-...` … `feat/tv6-...` | `dev` | Luồng duy nhất cho công việc hằng ngày. |
+| `dev` | `main` | Chỉ khi toàn bộ `pytest` xanh và đã hoàn thiện. |
+| `feat/tvX-...` | ~~`main`~~ | **CẤM.** Kể cả khi gấp. Kể cả khi chỉ sửa 1 dòng docs. |
+| bất kỳ | `feat/tvY-...` (nhánh của người khác) | **CẤM.** Muốn góp ý thì comment hoặc mở PR vào `dev`. |
+
+**Lý do:** `main` là bản bảo vệ đồ án, phải luôn ở trạng thái chạy được đầy đủ. Một PR đi thẳng từ nhánh cá nhân lên `main` sẽ đưa code chưa qua tích hợp vào bản bảo vệ, và khiến TV1 mất khả năng kiểm soát `main` đang chứa gì.
+
+**Cấm bypass branch protection.** Nếu `git push` báo `Bypassed rule violations for refs/heads/main` hoặc tương tự, đó là dấu hiệu bạn đang đi sai luồng — **dừng lại**, không push tiếp, và chuyển sang mở PR vào `dev`.
 
 ### Quy trình chạy kiểm thử chuẩn mỗi tối (2 Terminal độc lập — không cần `PYTHONPATH`)
 
