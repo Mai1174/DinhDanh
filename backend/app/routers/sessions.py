@@ -1,11 +1,13 @@
-"""Router quản lý phiên đăng nhập (/api/sessions).
+"""Router quản lý phiên & vòng đời token (TV2 sở hữu).
 
 Thuộc sở hữu: TV2 (nhánh feat/tv2-session-authz).
-Endpoints theo Mục 5:
+Dùng prefix="/api" để khai báo đủ 4 endpoint mà không sửa chéo auth.py hay main.py:
+- POST   /api/auth/refresh
+- POST   /api/auth/logout
 - GET    /api/sessions
 - DELETE /api/sessions/{sid}
 """
 
 from fastapi import APIRouter
 
-router = APIRouter(prefix="/api/sessions", tags=["sessions"])
+router = APIRouter(prefix="/api", tags=["sessions"])

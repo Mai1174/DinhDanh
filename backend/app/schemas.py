@@ -5,6 +5,7 @@ Thuộc sở hữu: TV1 (Tech Lead). Không tự ý đổi tên trường hoặc
 
 from datetime import datetime
 from enum import Enum
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -102,7 +103,7 @@ class LoginRequest(BaseModel):
 
 
 class LoginRequires2FAResponse(BaseModel):
-    requires_2fa: bool = True
+    requires_2fa: Literal[True] = True
 
 
 class LoginSuccessResponse(BaseModel):

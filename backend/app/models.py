@@ -178,7 +178,7 @@ class AuditLog(Base):
     user: Mapped["User | None"] = relationship(back_populates="audit_logs")
 
 
-class IPLoginAttempt(Base):
+class IpLoginAttempt(Base):
     """Bảng ip_login_attempts: bộ đếm đăng nhập sai và khóa tạm theo IP nguồn."""
 
     __tablename__ = "ip_login_attempts"

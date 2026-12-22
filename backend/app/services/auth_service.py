@@ -20,7 +20,7 @@ from fastapi import Response
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import IPLoginAttempt, RefreshToken, User, UserSession
+from app.models import IpLoginAttempt, RefreshToken, User, UserSession
 
 # Argon2id rõ ràng (Type.ID)
 _password_hasher = PasswordHasher(type=Type.ID)
@@ -146,7 +146,7 @@ def reset_failed_user_attempts(user: User) -> None:
 
 def is_ip_locked(db: Session, ip_address: str, now: datetime) -> bool:
     """Kiểm tra khóa theo IP trong bảng ip_login_attempts; tự mở khóa nếu hết hạn."""
-    record = db.get(IPLoginAttempt, ip_address)
+    record = db.get(IpLoginAttempt, ip_address)
     if record is None:
         return False
     locked_until = ensure_utc(record.locked_until)
@@ -162,9 +162,9 @@ def is_ip_locked(db: Session, ip_address: str, now: datetime) -> bool:
 
 def record_failed_ip_attempt(db: Session, ip_address: str, now: datetime) -> bool:
     """Tăng ip_login_attempts.failed_attempts; trả True nếu vừa kích hoạt khóa 5 phút."""
-    record = db.get(IPLoginAttempt, ip_address)
+    record = db.get(IpLoginAttempt, ip_address)
     if record is None:
-        record = IPLoginAttempt(
+        record = IpLoginAttempt(
             ip_address=ip_address,
             failed_attempts=0,
             locked_until=None,
@@ -187,7 +187,7 @@ def record_failed_ip_attempt(db: Session, ip_address: str, now: datetime) -> boo
 
 def reset_failed_ip_attempts(db: Session, ip_address: str) -> None:
     """Reset bộ đếm sai và locked_until của IP về 0/None khi đăng nhập thành công."""
-    record = db.get(IPLoginAttempt, ip_address)
+    record = db.get(IpLoginAttempt, ip_address)
     if record is not None:
         record.failed_attempts = 0
         record.locked_until = None
