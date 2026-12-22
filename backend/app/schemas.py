@@ -1,6 +1,12 @@
 """Pydantic v2 Schemas & Hợp đồng API (KHÓA CỨNG theo Mục 4 & Mục 5).
 
 Thuộc sở hữu: TV1 (Tech Lead). Không tự ý đổi tên trường hoặc error_code.
+
+LƯU Ý CHO AI & TV2–TV6 (Cập nhật mới nhất, ghi đè PDF cũ — xem AGENTS.md):
+  - Chỉ dùng đúng 10 mã trong `ErrorCode` (đã gồm VALIDATION_ERROR & INTERNAL_SERVER_ERROR).
+  - `SessionOut` đã có sẵn `is_current: bool = False` và `username: str | None = None`:
+    TV2 nhớ điền 2 trường này ở `GET /api/sessions` để khớp `SessionsPage.jsx` của TV5.
+  - Dùng `422` (số nguyên) thay cho `status.HTTP_422_UNPROCESSABLE_ENTITY` (đã deprecated).
 """
 
 from datetime import datetime
