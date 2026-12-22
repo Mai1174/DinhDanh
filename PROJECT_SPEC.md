@@ -2,6 +2,38 @@
 
 > **Quy tắc bất biến:** Đây là tệp nguồn chuẩn duy nhất (Single Source of Truth) của dự án. Toàn bộ 6 thành viên và các phiên AI hỗ trợ bắt buộc tuân thủ tuyệt đối tên bảng, tên cột, chữ ký hàm, mã lỗi và bảng `action` nhật ký kiểm toán trong tài liệu này.
 
+---
+
+## 0. ⚠️ BẮT BUỘC TRƯỚC KHI VIẾT BẤT KỲ DÒNG CODE NÀO
+
+> **Dành cho mọi AI/agent và mọi thành viên. Không có ngoại lệ.**
+
+**Code trên máy bạn gần như chắc chắn đã cũ.** Nhánh `dev` là nguồn tích hợp duy nhất và thay đổi liên tục. Nếu bạn bắt đầu sửa logic trên một bản sao lỗi thời, bạn sẽ:
+
+- Ghi đè hoặc làm mất công việc của thành viên khác (silent revert).
+- Viết code dựa trên chữ ký hàm / schema / error_code đã bị sửa, sinh lỗi tích hợp khó truy (integration drift).
+- Tạo merge conflict trên hàng trăm dòng không liên quan.
+
+**Trình tự bắt buộc, chạy trước mọi việc khác:**
+
+```bash
+git fetch origin --prune          # 1. Lấy về mọi thay đổi mới nhất từ remote
+git checkout feat/tvX-...         # 2. Về đúng nhánh cá nhân của mình
+git merge origin/dev              # 3. Đồng bộ với dev TRƯỚC khi sửa code
+```
+
+Sau đó mới đọc `PROJECT_SPEC.md`, đọc các file khung liên quan, rồi mới code.
+
+**Ba điều cấm:**
+
+1. **Cấm** bắt đầu sửa code khi chưa chạy `git merge origin/dev` ở bước trên. Nếu bạn là AI đang được giao việc mà chưa thấy lệnh này trong ngữ cảnh, **hãy chạy nó trước và báo lại người dùng**.
+2. **Cấm** sửa file ngoài danh sách sở hữu ở Mục 3. Seam giữa các tầng (schemas, models, chữ ký service, error_code, cookie, JWT claims) do TV1 giữ; cần thay đổi thì mở issue/PR cho TV1, không tự sửa.
+3. **Cấm** merge thẳng vào `main`. `main` chỉ nhận bản hoàn thiện cuối đã xanh toàn bộ `pytest` (Mục 6).
+
+**Kiểm tra nhanh trước khi commit:** `git log --oneline origin/dev..HEAD` phải rỗng hoặc chỉ chứa commit của chính bạn; `git log --oneline HEAD..origin/dev` phải rỗng (không còn commit dev nào bạn chưa có).
+
+---
+
 ## 1. Bối cảnh, Mục tiêu & Phạm vi hệ thống
 
 - **Tên đề tài:** Mini-IAM & Secure Document Portal — Hệ thống xác thực danh tính đa nhân tố và kiểm soát truy cập theo ngữ cảnh cho cổng quản lý tài liệu nội bộ.
@@ -42,12 +74,12 @@ mini-iam-portal/
 │       │   └── request.py        # TV1 sở hữu (get_client_ip, get_user_agent dùng chung)
 │       ├── routers/
 │       │   ├── auth.py           # TV1 sở hữu
-│       │   ├── sessions.py       # TV2 sở hữu
+│       │   ├── sessions.py       # TV2 sở hữu (prefix="/api": /auth/refresh, /auth/logout, /sessions, /sessions/{sid})
 │       │   ├── documents.py      # TV3 sở hữu
 │       │   └── audit.py          # TV3 sở hữu
 │       └── services/
 │           ├── auth_service.py   # TV1 sở hữu (Argon2id, TOTP, Rate Limit user + IP)
-│           ├── token_service.py  # TV2 sở hữu (JWT, Refresh Rotation, Reuse Detection, RBAC+ABAC)
+│           ├── token_service.py  # TV1 tạo stub create_session_and_tokens(), TV2 viết ruột logic
 │           └── audit.py          # TV1 tạo stub write_audit_log(), TV3 viết ruột logic
 ├── frontend/
 │   ├── package.json              # TV4 sở hữu
@@ -124,12 +156,12 @@ Mọi phản hồi lỗi `4xx/5xx` trả trực tiếp ở top-level (không b�
 | Method & URL | Chủ sở hữu | Input / Cookie | Output & Logic bảo mật bắt buộc |
 | --- | --- | --- | --- |
 | `POST /api/auth/register` | TV1 | `{username, password, role, department}` | Băm mật khẩu `Argon2id`. Tạo user, ghi log `USER_REGISTER` (`INFO`). |
-| `POST /api/auth/login` | TV1 | `{username, password, otp_code?}` | Áp dụng quy tắc Rate-Limit & Lockout ở Mục 5.3. Nếu bật 2FA mà thiếu `otp_code` → trả HTTP `200 {"requires_2fa": true}` (không cấp token, không tăng bộ đếm sai). Đúng hết → reset cả 2 bộ đếm sai, gọi TV2 tạo Session + Access JWT + set cookie `refresh_token` (`HttpOnly`, `SameSite=Strict`, `path="/api/auth"`), ghi log `LOGIN_SUCCESS`. |
+| `POST /api/auth/login` | TV1 | `{username, password, otp_code?}` | Áp dụng quy tắc Rate-Limit & Lockout ở Mục 5.3. Nếu bật 2FA mà thiếu `otp_code` → trả HTTP `200 {"requires_2fa": true}` (không cấp token, không tăng bộ đếm sai). Đúng hết → reset cả 2 bộ đếm sai, gọi `create_session_and_tokens(db, user, ip, ua)` của TV2 tạo Session + Access JWT + set cookie `refresh_token` (`HttpOnly`, `SameSite=Strict`, `path="/api/auth"`), ghi log `LOGIN_SUCCESS`. |
 | `POST /api/auth/2fa/setup` | TV1 | Bearer JWT | Sinh và lưu tạm `totp_secret` (**giữ nguyên `is_2fa_enabled = False`**), trả `{secret, qr_base64}`. |
 | `POST /api/auth/2fa/verify` | TV1 | Bearer JWT + `{otp_code}` | Xác minh OTP (`valid_window=1`). Đúng → bật `is_2fa_enabled = True`, ghi log `2FA_ENABLED`. Sai → trả `401 INVALID_TOTP`, ghi log `INVALID_TOTP`, giữ `is_2fa_enabled = False`. |
 | `POST /api/auth/step-up` | TV1 | Bearer JWT + `{otp_code}` | Nếu user chưa bật 2FA → trả `403 FORBIDDEN`. Nếu OTP sai → trả `401 INVALID_TOTP`, ghi log `INVALID_TOTP`. Nếu OTP đúng → cập nhật đồng thời `session.step_up_verified_at = utcnow()`, `session.ip_address = get_client_ip(request)`, `session.user_agent = get_user_agent(request)` và ghi log `STEP_UP_SUCCESS`. |
-| `POST /api/auth/refresh` | TV2 | Cookie `refresh_token` | Tuân thủ chính xác thứ tự 6 bước ở Mục 5.4 (`SESSION_REVOKED` kiểm tra trước `TOKEN_REUSE_DETECTED`). Dùng `JSONResponse` + `resp.delete_cookie(...)` khi vừa xóa cookie vừa trả `401`. |
-| `POST /api/auth/logout` | TV2 | Bearer JWT + Cookie | Thu hồi session hiện tại (`is_active=False`) + revoke refresh token tương ứng, xóa cookie, ghi log `LOGOUT`. |
+| `POST /api/auth/refresh` | TV2 | Cookie `refresh_token` | Tuân thủ chính xác thứ tự 6 bước ở Mục 5.4 (`SESSION_REVOKED` kiểm tra trước `TOKEN_REUSE_DETECTED`). Dùng `JSONResponse` + `resp.delete_cookie(...)` khi vừa xóa cookie vừa trả `401`. *(Khai báo trong `routers/sessions.py` với `prefix="/api"`.)* |
+| `POST /api/auth/logout` | TV2 | Bearer JWT + Cookie | Thu hồi session hiện tại (`is_active=False`) + revoke refresh token tương ứng, xóa cookie, ghi log `LOGOUT`. *(Khai báo trong `routers/sessions.py` với `prefix="/api"`.)* |
 | `GET /api/sessions` | TV2 | Bearer JWT | Trả danh sách các phiên đang hoạt động của chính user (nếu `ADMIN` có thể truyền `?all=true`). |
 | `DELETE /api/sessions/{sid}` | TV2 | Bearer JWT | Chỉ chính chủ hoặc `ADMIN` mới được xóa (sai quyền → ghi log `IDOR_OR_FORBIDDEN` mức `CRITICAL` và trả `403 FORBIDDEN`). Xóa xong đặt `is_active=False`, vô hiệu hóa mọi refresh token của phiên đó, ghi log `SESSION_REVOKED` (`WARN`). |
 | `GET /api/documents` | TV3 | Bearer JWT | Trả danh mục metadata (`id, title, classification, department`), **không trả `content`**. |
@@ -165,6 +197,8 @@ Mọi phản hồi lỗi `4xx/5xx` trả trực tiếp ở top-level (không b�
 - `backend/app/utils/request.py` (TV1 sở hữu — TV1, TV2, TV3 bắt buộc import):
   - `get_client_ip(request: Request) -> str` (ưu tiên `X-Demo-IP`, fallback `request.client.host` hoặc `"unknown"`).
   - `get_user_agent(request: Request) -> str` (`request.headers.get("user-agent", "")`).
+- `backend/app/services/token_service.py` (TV1 tạo stub, TV2 viết ruột):
+  - `create_session_and_tokens(db: Session, user: User, ip_address: str, user_agent: str) -> tuple[UserSession, str, str]` (trả về `(session, access_token, raw_refresh_token)`).
 - `backend/app/services/audit.py` (TV3 viết ruột):
   - `write_audit_log(db: Session, action: str, status: str, severity: str, ip_address: str, user_agent: str, user_id: int | None = None, username: str | None = None, target: str | None = None, detail: str | None = None) -> None`
   - **Cấm tuyệt đối** ghi `totp_secret`, mật khẩu gốc hoặc raw `refresh_token` vào `detail`.

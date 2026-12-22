@@ -9,6 +9,7 @@ env/
 
 # Environment & local DB
 .env
+*.db
 backend/data/*.db
 backend/data/*.db-journal
 backend/data/*.db-wal
@@ -23,3 +24,6 @@ frontend/dist/
 .vscode/
 .idea/
 .DS_Store
+
+# Thư mục kiểm chứng cục bộ (scripts tạm, không commit)
+.verify/

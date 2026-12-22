@@ -4,7 +4,7 @@ Thuộc sở hữu: TV1 (Tech Lead). Không tự ý đổi tên bảng/cột.
 """
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import (
     Boolean,
@@ -18,11 +18,17 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base
+from app.utils.time import utcnow
 
-
-def utcnow() -> datetime:
-    """Trả về thời điểm UTC hiện tại."""
-    return datetime.now(timezone.utc)
+__all__ = [
+    "User",
+    "UserSession",
+    "RefreshToken",
+    "Document",
+    "AuditLog",
+    "IpLoginAttempt",
+    "utcnow",
+]
 
 
 def _new_uuid() -> str:
@@ -178,7 +184,7 @@ class AuditLog(Base):
     user: Mapped["User | None"] = relationship(back_populates="audit_logs")
 
 
-class IPLoginAttempt(Base):
+class IpLoginAttempt(Base):
     """Bảng ip_login_attempts: bộ đếm đăng nhập sai và khóa tạm theo IP nguồn."""
 
     __tablename__ = "ip_login_attempts"
