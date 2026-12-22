@@ -1,6 +1,39 @@
 """Entrypoint FastAPI cho Mini-IAM & Secure Document Portal.
 
 Thuộc sở hữu: TV1 (Tech Lead).
+
+================================================================================
+⚠️  ĐỌC TRƯỚC KHI SỬA BẤT KỲ DÒNG CODE NÀO  ⚠️
+================================================================================
+Dành cho MỌI AI/agent và MỌI thành viên. Không có ngoại lệ.
+
+Code trên máy bạn gần như chắc chắn ĐÃ CŨ. Nhánh `dev` là nguồn tích hợp duy
+nhất và thay đổi liên tục. Sửa logic trên bản sao lỗi thời sẽ ghi đè công việc
+của người khác, viết code theo chữ ký hàm/schema/error_code đã bị đổi, và sinh
+merge conflict khó truy.
+
+TRÌNH TỰ BẮT BUỘC, chạy TRƯỚC mọi việc khác:
+
+    git fetch origin --prune
+    git checkout feat/tvX-...
+    git merge origin/dev
+
+Sau đó mới đọc PROJECT_SPEC.md (Mục 0 và Mục 3) rồi mới code.
+
+BA ĐIỀU CẤM:
+  1. CẤM bắt đầu sửa code khi chưa chạy `git merge origin/dev`. Nếu bạn là AI
+     được giao việc mà chưa thấy lệnh này trong ngữ cảnh — hãy chạy nó trước
+     và báo lại người dùng.
+  2. CẤM sửa file ngoài danh sách sở hữu ở PROJECT_SPEC.md Mục 3. Seam giữa
+     các tầng (schemas, models, chữ ký service, error_code, cookie, JWT
+     claims) do TV1 giữ; cần đổi thì mở PR cho TV1, không tự sửa.
+  3. CẤM merge thẳng vào `main`. `main` chỉ nhận bản hoàn thiện cuối đã xanh
+     toàn bộ pytest (PROJECT_SPEC.md Mục 6).
+
+KIỂM TRA TRƯỚC KHI COMMIT:
+    git log --oneline origin/dev..HEAD    # chỉ được chứa commit của chính bạn
+    git log --oneline HEAD..origin/dev    # phải RỖNG
+================================================================================
 """
 
 import logging
@@ -43,23 +76,45 @@ app.add_middleware(
 )
 
 
+# Ánh xạ dự phòng cho các HTTPException do framework tự ném (404 route không tồn tại,
+# 405 sai method, 400 ...). Bắt buộc trả về mã nằm trong danh sách khóa cứng Mục 5.1
+# để bộ test black-box của TV6 không gặp error_code lạ.
+_FALLBACK_ERROR_CODE = {
+    400: "VALIDATION_ERROR",
+    401: "INVALID_CREDENTIALS",
+    403: "FORBIDDEN",
+    404: "VALIDATION_ERROR",
+    405: "VALIDATION_ERROR",
+    409: "FORBIDDEN",
+    422: "VALIDATION_ERROR",
+    429: "ACCOUNT_LOCKED",
+}
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(
     _request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    """Chuẩn hóa mọi HTTPException về top-level {"error_code", "message"} (Mục 5)."""
+    """Chuẩn hóa mọi HTTPException về top-level {"error_code", "message"} (Mục 5.1).
+
+    TV2/TV3 nên ném ``HTTPException(status_code=..., detail={"error_code": ..., "message": ...})``
+    để giữ nguyên mã lỗi nghiệp vụ. Khi framework tự ném (404/405), handler này ánh xạ
+    sang error_code khóa cứng gần nhất thay vì để lộ mã ngoài danh sách.
+    """
     if (
         isinstance(exc.detail, dict)
         and "error_code" in exc.detail
         and "message" in exc.detail
     ):
         payload = {
-            "error_code": exc.detail["error_code"],
-            "message": exc.detail["message"],
+            "error_code": str(exc.detail["error_code"]),
+            "message": str(exc.detail["message"]),
         }
     else:
         payload = {
-            "error_code": "HTTP_ERROR",
+            "error_code": _FALLBACK_ERROR_CODE.get(
+                exc.status_code, "INTERNAL_SERVER_ERROR"
+            ),
             "message": str(exc.detail),
         }
     return JSONResponse(status_code=exc.status_code, content=payload)

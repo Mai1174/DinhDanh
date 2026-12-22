@@ -7,9 +7,7 @@ Chỉ sử dụng thư viện khóa cứng ở Mục 2: argon2-cffi, pyotp, qrco
 import base64
 import hashlib
 import io
-import secrets
-import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 import jwt
 import pyotp
@@ -20,7 +18,8 @@ from fastapi import Response
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.models import IpLoginAttempt, RefreshToken, User, UserSession
+from app.models import IpLoginAttempt, User
+from app.utils.time import ensure_utc, utcnow
 
 # Argon2id rõ ràng (Type.ID)
 _password_hasher = PasswordHasher(type=Type.ID)
@@ -30,22 +29,28 @@ _DUMMY_PASSWORD_HASH = _password_hasher.hash("dummy-timing-protection-secret")
 REFRESH_COOKIE_NAME = "refresh_token"
 REFRESH_COOKIE_PATH = "/api/auth"
 
-
-# --- Thời gian UTC ---
-
-
-def utcnow() -> datetime:
-    """Trả về thời điểm UTC hiện tại (timezone-aware)."""
-    return datetime.now(timezone.utc)
-
-
-def ensure_utc(dt: datetime | None) -> datetime | None:
-    """Chuẩn hóa datetime đọc từ SQLite (có thể naive) sang UTC timezone-aware."""
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        return dt.replace(tzinfo=timezone.utc)
-    return dt.astimezone(timezone.utc)
+__all__ = [
+    "REFRESH_COOKIE_NAME",
+    "REFRESH_COOKIE_PATH",
+    "utcnow",
+    "ensure_utc",
+    "hash_password",
+    "verify_password",
+    "verify_dummy_password",
+    "generate_totp_secret",
+    "get_totp_provisioning_uri",
+    "generate_qr_base64",
+    "verify_totp",
+    "is_user_locked",
+    "record_failed_user_attempt",
+    "reset_failed_user_attempts",
+    "is_ip_locked",
+    "record_failed_ip_attempt",
+    "reset_failed_ip_attempts",
+    "create_access_token",
+    "hash_refresh_token",
+    "set_refresh_cookie",
+]
 
 
 # --- Argon2id Password Hashing ---
@@ -194,14 +199,18 @@ def reset_failed_ip_attempts(db: Session, ip_address: str) -> None:
         record.updated_at = utcnow()
 
 
-# --- Phát hành Session, Access JWT & Refresh Token Cookie ---
-# Lưu ý tích hợp: TV2 sở hữu services/token_service.py (chưa merge ở nhánh này).
-# Helper dưới đây tuân thủ đúng lược đồ bảng sessions, refresh_tokens (SHA-256 hex),
-# JWT HS256 và thuộc tính cookie Mục 5; khi merge PR TV2 có thể thay bằng hàm của token_service.py.
+# --- Phát hành Access JWT & Cookie ---
+# Việc dựng UserSession/RefreshToken nằm DUY NHẤT ở services/token_service.py (TV2)
+# để tránh hai nguồn phát token song song. Module này chỉ giữ phần dùng chung:
+# ký Access JWT, băm refresh token và gắn cookie.
 
 
 def create_access_token(user: User, session_id: str, now: datetime) -> str:
-    """Sinh Access JWT HS256 gắn chặt với session_id (sid)."""
+    """Sinh Access JWT HS256 gắn chặt với session_id (sid).
+
+    ``type="access"`` phân biệt với refresh token và chặn việc dùng lại token
+    khác loại ở ``get_current_session_user`` (TV2).
+    """
     payload = {
         "sub": str(user.id),
         "sid": session_id,
@@ -220,46 +229,6 @@ def create_access_token(user: User, session_id: str, now: datetime) -> str:
 def hash_refresh_token(raw_token: str) -> str:
     """Băm refresh token bằng SHA-256 hex trước khi lưu vào DB."""
     return hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-
-
-def issue_session_and_tokens(
-    db: Session,
-    user: User,
-    ip_address: str,
-    user_agent: str,
-    now: datetime,
-) -> tuple[UserSession, str, str]:
-    """Tạo UserSession (step_up_verified_at=None), RefreshToken (hash SHA-256) và Access JWT."""
-    session = UserSession(
-        id=str(uuid.uuid4()),
-        user_id=user.id,
-        ip_address=ip_address,
-        user_agent=user_agent,
-        is_active=True,
-        step_up_verified_at=None,
-        created_at=now,
-        last_seen_at=now,
-    )
-    db.add(session)
-    db.flush()
-
-    raw_refresh_token = secrets.token_urlsafe(48)
-    refresh_record = RefreshToken(
-        id=str(uuid.uuid4()),
-        user_id=user.id,
-        session_id=session.id,
-        token_family_id=str(uuid.uuid4()),
-        token_hash=hash_refresh_token(raw_refresh_token),
-        is_revoked=False,
-        replaced_by_id=None,
-        expires_at=now + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
-        created_at=now,
-    )
-    db.add(refresh_record)
-    db.flush()
-
-    access_token = create_access_token(user=user, session_id=session.id, now=now)
-    return session, access_token, raw_refresh_token
 
 
 def set_refresh_cookie(response: Response, raw_refresh_token: str) -> None:

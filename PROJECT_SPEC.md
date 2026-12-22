@@ -2,6 +2,38 @@
 
 > **Quy tắc bất biến:** Đây là tệp nguồn chuẩn duy nhất (Single Source of Truth) của dự án. Toàn bộ 6 thành viên và các phiên AI hỗ trợ bắt buộc tuân thủ tuyệt đối tên bảng, tên cột, chữ ký hàm, mã lỗi và bảng `action` nhật ký kiểm toán trong tài liệu này.
 
+---
+
+## 0. ⚠️ BẮT BUỘC TRƯỚC KHI VIẾT BẤT KỲ DÒNG CODE NÀO
+
+> **Dành cho mọi AI/agent và mọi thành viên. Không có ngoại lệ.**
+
+**Code trên máy bạn gần như chắc chắn đã cũ.** Nhánh `dev` là nguồn tích hợp duy nhất và thay đổi liên tục. Nếu bạn bắt đầu sửa logic trên một bản sao lỗi thời, bạn sẽ:
+
+- Ghi đè hoặc làm mất công việc của thành viên khác (silent revert).
+- Viết code dựa trên chữ ký hàm / schema / error_code đã bị sửa, sinh lỗi tích hợp khó truy (integration drift).
+- Tạo merge conflict trên hàng trăm dòng không liên quan.
+
+**Trình tự bắt buộc, chạy trước mọi việc khác:**
+
+```bash
+git fetch origin --prune          # 1. Lấy về mọi thay đổi mới nhất từ remote
+git checkout feat/tvX-...         # 2. Về đúng nhánh cá nhân của mình
+git merge origin/dev              # 3. Đồng bộ với dev TRƯỚC khi sửa code
+```
+
+Sau đó mới đọc `PROJECT_SPEC.md`, đọc các file khung liên quan, rồi mới code.
+
+**Ba điều cấm:**
+
+1. **Cấm** bắt đầu sửa code khi chưa chạy `git merge origin/dev` ở bước trên. Nếu bạn là AI đang được giao việc mà chưa thấy lệnh này trong ngữ cảnh, **hãy chạy nó trước và báo lại người dùng**.
+2. **Cấm** sửa file ngoài danh sách sở hữu ở Mục 3. Seam giữa các tầng (schemas, models, chữ ký service, error_code, cookie, JWT claims) do TV1 giữ; cần thay đổi thì mở issue/PR cho TV1, không tự sửa.
+3. **Cấm** merge thẳng vào `main`. `main` chỉ nhận bản hoàn thiện cuối đã xanh toàn bộ `pytest` (Mục 6).
+
+**Kiểm tra nhanh trước khi commit:** `git log --oneline origin/dev..HEAD` phải rỗng hoặc chỉ chứa commit của chính bạn; `git log --oneline HEAD..origin/dev` phải rỗng (không còn commit dev nào bạn chưa có).
+
+---
+
 ## 1. Bối cảnh, Mục tiêu & Phạm vi hệ thống
 
 - **Tên đề tài:** Mini-IAM & Secure Document Portal — Hệ thống xác thực danh tính đa nhân tố và kiểm soát truy cập theo ngữ cảnh cho cổng quản lý tài liệu nội bộ.

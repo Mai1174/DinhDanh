@@ -24,3 +24,6 @@ frontend/dist/
 .vscode/
 .idea/
 .DS_Store
+
+# Thư mục kiểm chứng cục bộ (scripts tạm, không commit)
+.verify/

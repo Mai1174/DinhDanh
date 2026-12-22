@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class ErrorCode(str, Enum):
-    """Danh sách error_code khóa cứng (Mục 5)."""
+    """Danh sách error_code khóa cứng (Mục 5.1). Không tự thêm mã ngoài danh sách này."""
 
     INVALID_CREDENTIALS = "INVALID_CREDENTIALS"      # 401
     ACCOUNT_LOCKED = "ACCOUNT_LOCKED"                # 429
@@ -24,6 +24,8 @@ class ErrorCode(str, Enum):
     TOKEN_REUSE_DETECTED = "TOKEN_REUSE_DETECTED"    # 401
     STEP_UP_REQUIRED = "STEP_UP_REQUIRED"            # 403
     FORBIDDEN = "FORBIDDEN"                          # 403
+    VALIDATION_ERROR = "VALIDATION_ERROR"            # 422
+    INTERNAL_SERVER_ERROR = "INTERNAL_SERVER_ERROR"  # 500
 
 
 class Role(str, Enum):
@@ -144,13 +146,26 @@ class RefreshResponse(BaseModel):
 
 
 class SessionOut(BaseModel):
+    """Một phiên đăng nhập trả về cho ``GET /api/sessions``.
+
+    Hai trường bổ sung (chỉ có giá trị khi dùng ``model_construct`` ở router TV2,
+    giá trị mặc định an toàn khi dựng từ ORM):
+
+    - ``is_current``: phiên đang gửi request hiện tại. TV5 dùng cờ này để tô sáng
+      dòng "Phiên hiện tại"; nếu thiếu, UI so sánh ``s.id`` với ``sid`` trong JWT.
+    - ``username``: chỉ điền khi ``?all=true`` (ADMIN xem phiên toàn hệ thống).
+      Với phiên của chính mình, ``user_id`` là đủ.
+    """
+
     model_config = ConfigDict(from_attributes=True)
 
     id: str
     user_id: int
+    username: str | None = None
     ip_address: str
     user_agent: str
     is_active: bool
+    is_current: bool = False
     step_up_verified_at: datetime | None = None
     created_at: datetime
     last_seen_at: datetime
