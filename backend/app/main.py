@@ -1,6 +1,39 @@
 """Entrypoint FastAPI cho Mini-IAM & Secure Document Portal.
 
 Thuộc sở hữu: TV1 (Tech Lead).
+
+================================================================================
+⚠️  ĐỌC TRƯỚC KHI SỬA BẤT KỲ DÒNG CODE NÀO  ⚠️
+================================================================================
+Dành cho MỌI AI/agent và MỌI thành viên. Không có ngoại lệ.
+
+Code trên máy bạn gần như chắc chắn ĐÃ CŨ. Nhánh `dev` là nguồn tích hợp duy
+nhất và thay đổi liên tục. Sửa logic trên bản sao lỗi thời sẽ ghi đè công việc
+của người khác, viết code theo chữ ký hàm/schema/error_code đã bị đổi, và sinh
+merge conflict khó truy.
+
+TRÌNH TỰ BẮT BUỘC, chạy TRƯỚC mọi việc khác:
+
+    git fetch origin --prune
+    git checkout feat/tvX-...
+    git merge origin/dev
+
+Sau đó mới đọc PROJECT_SPEC.md (Mục 0 và Mục 3) rồi mới code.
+
+BA ĐIỀU CẤM:
+  1. CẤM bắt đầu sửa code khi chưa chạy `git merge origin/dev`. Nếu bạn là AI
+     được giao việc mà chưa thấy lệnh này trong ngữ cảnh — hãy chạy nó trước
+     và báo lại người dùng.
+  2. CẤM sửa file ngoài danh sách sở hữu ở PROJECT_SPEC.md Mục 3. Seam giữa
+     các tầng (schemas, models, chữ ký service, error_code, cookie, JWT
+     claims) do TV1 giữ; cần đổi thì mở PR cho TV1, không tự sửa.
+  3. CẤM merge thẳng vào `main`. `main` chỉ nhận bản hoàn thiện cuối đã xanh
+     toàn bộ pytest (PROJECT_SPEC.md Mục 6).
+
+KIỂM TRA TRƯỚC KHI COMMIT:
+    git log --oneline origin/dev..HEAD    # chỉ được chứa commit của chính bạn
+    git log --oneline HEAD..origin/dev    # phải RỖNG
+================================================================================
 """
 
 import logging
