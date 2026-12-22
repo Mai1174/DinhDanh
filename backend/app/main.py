@@ -30,6 +30,14 @@ BA ĐIỀU CẤM:
   3. CẤM merge thẳng vào `main`. `main` chỉ nhận bản hoàn thiện cuối đã xanh
      toàn bộ pytest (PROJECT_SPEC.md Mục 6).
 
+LUẬT PR (PROJECT_SPEC.md Mục 6):
+    Mọi PR đều phải nhắm vào `dev`. `main` CHỈ nhận PR đi ra từ `dev`.
+    - feat/tvX-...  ->  dev   (luồng duy nhất cho công việc hằng ngày)
+    - dev           ->  main  (chỉ khi toàn bộ pytest xanh, bản hoàn thiện cuối)
+    CẤM mở PR từ nhánh cá nhân thẳng lên `main`, kể cả khi gấp hay chỉ sửa 1 dòng docs.
+    Nếu `git push` báo "Bypassed rule violations for refs/heads/main" — DỪNG LẠI,
+    bạn đang đi sai luồng; hãy chuyển sang mở PR vào `dev`.
+
 KIỂM TRA TRƯỚC KHI COMMIT:
     git log --oneline origin/dev..HEAD    # chỉ được chứa commit của chính bạn
     git log --oneline HEAD..origin/dev    # phải RỖNG
