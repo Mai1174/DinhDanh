@@ -43,23 +43,45 @@ app.add_middleware(
 )
 
 
+# Ánh xạ dự phòng cho các HTTPException do framework tự ném (404 route không tồn tại,
+# 405 sai method, 400 ...). Bắt buộc trả về mã nằm trong danh sách khóa cứng Mục 5.1
+# để bộ test black-box của TV6 không gặp error_code lạ.
+_FALLBACK_ERROR_CODE = {
+    400: "VALIDATION_ERROR",
+    401: "INVALID_CREDENTIALS",
+    403: "FORBIDDEN",
+    404: "VALIDATION_ERROR",
+    405: "VALIDATION_ERROR",
+    409: "FORBIDDEN",
+    422: "VALIDATION_ERROR",
+    429: "ACCOUNT_LOCKED",
+}
+
+
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(
     _request: Request, exc: StarletteHTTPException
 ) -> JSONResponse:
-    """Chuẩn hóa mọi HTTPException về top-level {"error_code", "message"} (Mục 5)."""
+    """Chuẩn hóa mọi HTTPException về top-level {"error_code", "message"} (Mục 5.1).
+
+    TV2/TV3 nên ném ``HTTPException(status_code=..., detail={"error_code": ..., "message": ...})``
+    để giữ nguyên mã lỗi nghiệp vụ. Khi framework tự ném (404/405), handler này ánh xạ
+    sang error_code khóa cứng gần nhất thay vì để lộ mã ngoài danh sách.
+    """
     if (
         isinstance(exc.detail, dict)
         and "error_code" in exc.detail
         and "message" in exc.detail
     ):
         payload = {
-            "error_code": exc.detail["error_code"],
-            "message": exc.detail["message"],
+            "error_code": str(exc.detail["error_code"]),
+            "message": str(exc.detail["message"]),
         }
     else:
         payload = {
-            "error_code": "HTTP_ERROR",
+            "error_code": _FALLBACK_ERROR_CODE.get(
+                exc.status_code, "INTERNAL_SERVER_ERROR"
+            ),
             "message": str(exc.detail),
         }
     return JSONResponse(status_code=exc.status_code, content=payload)

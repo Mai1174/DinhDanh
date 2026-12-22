@@ -35,7 +35,7 @@ from app.schemas import (
     TwoFAVerifyResponse,
     UserOut,
 )
-from app.services import auth_service
+from app.services import auth_service, token_service
 from app.services.audit import write_audit_log
 from app.utils.request import get_client_ip, get_user_agent
 
@@ -79,8 +79,8 @@ def register(
         )
         db.commit()
         _raise_error(
-            status.HTTP_400_BAD_REQUEST,
-            ErrorCode.INVALID_CREDENTIALS,
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            ErrorCode.VALIDATION_ERROR,
             "Tên đăng nhập không được để trống",
         )
 
@@ -99,7 +99,7 @@ def register(
         )
         db.commit()
         _raise_error(
-            status.HTTP_409_CONFLICT,
+            status.HTTP_403_FORBIDDEN,
             ErrorCode.FORBIDDEN,
             "Tên đăng nhập đã tồn tại",
         )
@@ -133,7 +133,7 @@ def register(
         )
         db.commit()
         _raise_error(
-            status.HTTP_409_CONFLICT,
+            status.HTTP_403_FORBIDDEN,
             ErrorCode.FORBIDDEN,
             "Tên đăng nhập đã tồn tại",
         )
@@ -292,12 +292,11 @@ def login(
     auth_service.reset_failed_user_attempts(user)
     auth_service.reset_failed_ip_attempts(db, ip_address)
 
-    session, access_token, raw_refresh_token = auth_service.issue_session_and_tokens(
+    session, access_token, raw_refresh_token = token_service.create_session_and_tokens(
         db=db,
         user=user,
         ip_address=ip_address,
         user_agent=user_agent,
-        now=now,
     )
     auth_service.set_refresh_cookie(response, raw_refresh_token)
 
@@ -371,7 +370,7 @@ def verify_2fa(
         )
         db.commit()
         _raise_error(
-            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_401_UNAUTHORIZED,
             ErrorCode.INVALID_TOTP,
             "Chưa khởi tạo 2FA. Vui lòng gọi /api/auth/2fa/setup trước",
         )
