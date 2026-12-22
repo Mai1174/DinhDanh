@@ -1,44 +1,25 @@
-"""Token service: JWT, Refresh Rotation, Reuse Detection, RBAC+ABAC.
-
-Thuộc sở hữu: TV2 (nhánh feat/tv2-session-authz).
-
-SEAM TÍCH HỢP (TV1)
--------------------
-``create_session_and_tokens`` là **điểm nối duy nhất** giữa tầng auth của TV1 và
-vòng đời token của TV2. ``POST /api/auth/login`` (routers/auth.py) và
-``POST /api/auth/refresh`` (routers/sessions.py) BẮT BUỘC gọi hàm trong module
-này, không tự dựng ``UserSession``/``RefreshToken`` ở nơi khác — nếu không sẽ tồn
-tại hai nguồn phát token song song và Reuse Detection của TV2 sẽ bỏ sót.
-
-TV1 đã cài đặt sẵn bản chạy được để hệ thống không bị ``NotImplementedError``
-trước khi TV2 vào. TV2 chỉ cần **thay thân hàm**, giữ nguyên chữ ký, ba giá trị
-trả về và các bất biến sau:
-
-- ``session`` phải ``db.add()`` + ``db.flush()`` để có ``session.id`` trước khi
-  tạo ``RefreshToken`` (FK ``refresh_tokens.session_id``).
-- Chỉ lưu ``token_hash = SHA-256(raw_refresh_token)`` dạng hex; **không** lưu raw.
-- ``token_family_id`` mới cho mỗi lần đăng nhập; khi rotate phải **giữ nguyên**
-  ``token_family_id`` cũ để Reuse Detection truy vết đúng họ token.
-- Không ``commit()`` trong hai hàm này — router quyết định ranh giới transaction.
-"""
+"""Tạo phiên, cấp và xoay vòng token. Router quản lý giao dịch."""
 
 import secrets
 import uuid
 from datetime import timedelta
 
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.models import RefreshToken, User, UserSession
+from app.schemas import ErrorCode
 from app.services.auth_service import (
     REFRESH_COOKIE_NAME,
     REFRESH_COOKIE_PATH,
     create_access_token,
     hash_refresh_token,
 )
-from app.utils.time import utcnow
+from app.utils.time import ensure_utc, utcnow
 
 __all__ = [
+    "revoke_sessions", "rotate_refresh_token",
     "create_session_and_tokens",
     "issue_refresh_token",
     "REFRESH_COOKIE_NAME",
@@ -112,3 +93,39 @@ def create_session_and_tokens(
     access_token = create_access_token(user=user, session_id=session.id, now=now)
 
     return session, access_token, raw_refresh_token
+
+
+def revoke_sessions(db: Session, user_id: int, sid: str | None = None) -> None:
+    """Thu hồi một phiên hoặc toàn bộ phiên của chính chủ khi phát hiện reuse."""
+    sessions = update(UserSession).where(UserSession.user_id == user_id)
+    tokens = update(RefreshToken).where(RefreshToken.user_id == user_id)
+    if sid is not None:
+        sessions = sessions.where(UserSession.id == sid)
+        tokens = tokens.where(RefreshToken.session_id == sid)
+    db.execute(sessions.values(is_active=False))
+    db.execute(tokens.values(is_revoked=True))
+
+
+def rotate_refresh_token(
+    db: Session, raw: str
+) -> tuple[str, str] | ErrorCode:
+    """Chỉ gọi trong giao dịch đã khóa ghi SQLite. Không tạo phiên mới."""
+    token = db.scalar(select(RefreshToken).where(
+        RefreshToken.token_hash == hash_refresh_token(raw)
+    ))
+    now = utcnow()
+    if token is None or ensure_utc(token.expires_at) < now:
+        return ErrorCode.TOKEN_EXPIRED
+    session = token.session
+    if not session or not session.is_active or session.user_id != token.user_id:
+        return ErrorCode.SESSION_REVOKED
+    if token.is_revoked:
+        revoke_sessions(db, token.user_id)
+        return ErrorCode.TOKEN_REUSE_DETECTED
+    token.is_revoked = True
+    replacement, new_raw = issue_refresh_token(
+        db, token.user, session, token_family_id=token.token_family_id
+    )
+    token.replaced_by_id = replacement.id
+    session.last_seen_at = now
+    return create_access_token(token.user, session.id, now), new_raw
