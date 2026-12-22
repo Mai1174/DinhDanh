@@ -1,6 +1,13 @@
 """Lược đồ Cơ sở dữ liệu SQLAlchemy 2.0 (KHÓA CỨNG snake_case theo Mục 4).
 
 Thuộc sở hữu: TV1 (Tech Lead). Không tự ý đổi tên bảng/cột.
+
+LƯU Ý CHO AI & TV2/TV3 (SQLite DateTime):
+  SQLite không lưu múi giờ nên các cột DateTime (expires_at, locked_until,
+  step_up_verified_at, created_at, last_seen_at) khi đọc từ ORM có thể là
+  datetime naive. BẮT BUỘC import `utcnow, ensure_utc` từ `app.utils.time` và
+  bọc `ensure_utc(dt)` trước khi trừ hoặc so sánh với `utcnow()`.
+  Xem thêm bảng đính chính mới nhất tại `AGENTS.md` và `PROJECT_SPEC.md`.
 """
 
 import uuid
