@@ -65,7 +65,7 @@ def register(
     user_agent = get_user_agent(request)
     username = body.username.strip()
 
-    if not username:
+    if len(username) < 3:
         write_audit_log(
             db=db,
             action="USER_REGISTER",
@@ -74,14 +74,14 @@ def register(
             ip_address=ip_address,
             user_agent=user_agent,
             username=body.username,
-            target="username:empty",
-            detail="Tên đăng nhập trống",
+            target="username:invalid",
+            detail="Tên đăng nhập trống hoặc ngắn hơn 3 ký tự sau khi bỏ khoảng trắng",
         )
         db.commit()
         _raise_error(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            422,
             ErrorCode.VALIDATION_ERROR,
-            "Tên đăng nhập không được để trống",
+            "Tên đăng nhập phải có ít nhất 3 ký tự hợp lệ",
         )
 
     existing = db.scalar(select(User).where(User.username == username))
@@ -328,9 +328,20 @@ def setup_2fa(
     current: tuple[User, UserSession] = Depends(get_current_session_user),
     db: Session = Depends(get_db),
 ) -> TwoFASetupResponse:
-    """Sinh và lưu tạm totp_secret (giữ nguyên is_2fa_enabled=False), trả {secret, qr_base64}."""
+    """Sinh và lưu tạm totp_secret (giữ nguyên is_2fa_enabled=False), trả {secret, qr_base64}.
+
+    Chặn gọi lại khi tài khoản đã bật 2FA để tránh ghi đè secret và hạ cấp tắt 2FA
+    khi chưa qua xác minh.
+    """
     user, _session = current
     _ = get_client_ip(request), get_user_agent(request)
+
+    if user.is_2fa_enabled:
+        _raise_error(
+            status.HTTP_403_FORBIDDEN,
+            ErrorCode.FORBIDDEN,
+            "Tài khoản đã bật xác thực 2 lớp (2FA)",
+        )
 
     secret = auth_service.generate_totp_secret()
     user.totp_secret = secret

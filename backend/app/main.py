@@ -41,6 +41,27 @@ LUẬT PR (PROJECT_SPEC.md Mục 6):
 KIỂM TRA TRƯỚC KHI COMMIT:
     git log --oneline origin/dev..HEAD    # chỉ được chứa commit của chính bạn
     git log --oneline HEAD..origin/dev    # phải RỖNG
+
+CẬP NHẬT & ĐÍNH CHÍNH MỚI NHẤT (GHI ĐÈ MỌI TÀI LIỆU PDF CŨ — xem AGENTS.md):
+  - Nguồn chuẩn duy nhất là PROJECT_SPEC.md (v3) và AGENTS.md; KHÔNG làm theo
+    TieuChi.pdf / vai tro.pdf cũ nếu có điểm khác biệt.
+  - Thời gian UTC (TV2, TV3): BẮT BUỘC import `utcnow, ensure_utc` từ
+    `app.utils.time`. Luôn bọc `ensure_utc(dt)` trước mọi phép trừ/so sánh
+    datetime đọc từ SQLite (SQLite trả datetime naive).
+  - `/api/auth/refresh` (TV2): Kiểm tra `session.is_active == False`
+    (`401 SESSION_REVOKED`) TRƯỚC `token.is_revoked == True`
+    (`401 TOKEN_REUSE_DETECTED`). Giữ nguyên chữ ký `create_session_and_tokens`
+    và dùng chung `issue_refresh_token` trong `app.services.token_service`.
+  - `require_step_up(session, request, doc)` (TV2 — Cách A): Đổi IP (`X-Demo-IP`
+    / client IP) hoặc User-Agent -> LUÔN ném `403 STEP_UP_REQUIRED` ngay,
+    KHÔNG tái sử dụng `step_up_verified_at` của ngữ cảnh cũ.
+  - `GET /api/sessions` (TV2): Điền `is_current` và `username` (khi `?all=true`)
+    trong `SessionOut` để khớp `SessionsPage.jsx` (TV5).
+  - `GET /api/audit-logs` (TV3): Hỗ trợ `?severity=`, `?action=`, `?username=`,
+    `?limit=` (mặc định 200), `?offset=` (mặc định 0), sắp xếp `created_at DESC`.
+  - Frontend (TV4 <-> TV5): `api/client.js` dùng `export default api`
+    (`baseURL: "/api"`, `withCredentials: true`); `AuthContext.jsx` expose
+    `useAuth()` trả về tối thiểu `{ user, accessToken, logout }` (lưu RAM).
 ================================================================================
 """
 

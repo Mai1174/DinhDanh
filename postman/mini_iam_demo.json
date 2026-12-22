@@ -1,0 +1,1120 @@
+{
+  "info": {
+    "_postman_id": "8f1d4e62-2026-4b1a-9a6e-mini-iam-tv6",
+    "name": "Mini-IAM & Secure Document Portal — Demo 5 Bước & Tấn công (TV6)",
+    "description": "Bộ Postman Collection chuẩn cho QA kiểm thử thủ công và trình diễn trực tiếp 5 kịch bản Demo bảo vệ đồ án (Token Theft, IDOR, Step-up đổi X-Demo-IP/User-Agent, Truy vết Audit Log).\n\nHướng dẫn nhanh:\n1. Khởi động Backend sau khi chạy `python seed.py --reset` tại `backend/`.\n2. Toàn bộ biến (`base_url`, `truongphong_token`, `stolen_refresh_token`, `otp_code`, `demo_ip`...) đã khai báo sẵn trong tab Variables của Collection.\n3. Khi demo Bước 3 (Token Theft) kết hợp trình duyệt thật: copy giá trị cookie `refresh_token` cũ dán vào biến `stolen_refresh_token`, sau khi trình duyệt đã xoay token mới thì bấm gửi request `3.2 [ATTACK] Gửi lại RT_1 cũ`.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000",
+      "type": "string"
+    },
+    {
+      "key": "demo_password",
+      "value": "Pass@1234",
+      "type": "string"
+    },
+    {
+      "key": "origin_ip",
+      "value": "10.10.10.10",
+      "type": "string"
+    },
+    {
+      "key": "demo_ip",
+      "value": "10.10.10.99",
+      "type": "string"
+    },
+    {
+      "key": "brute_ip",
+      "value": "10.99.99.50",
+      "type": "string"
+    },
+    {
+      "key": "origin_ua",
+      "value": "MiniIAM-Demo-Browser/1.0",
+      "type": "string"
+    },
+    {
+      "key": "otp_code",
+      "value": "123456",
+      "type": "string"
+    },
+    {
+      "key": "totp_secret",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "truongphong_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "truongphong_sid",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "stolen_refresh_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "victim_latest_refresh_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "nhanvien_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "admin_token",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Health & Validation Check",
+      "item": [
+        {
+          "name": "0.1 Kiểm tra sống Backend (GET /api/health)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & status ok', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('ok');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/api/health",
+              "host": ["{{base_url}}"],
+              "path": ["api", "health"]
+            }
+          }
+        },
+        {
+          "name": "0.2 Kiểm tra chuẩn lỗi 422 VALIDATION_ERROR",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 422 top-level VALIDATION_ERROR', function () {",
+                  "  pm.response.to.have.status(422);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error_code).to.eql('VALIDATION_ERROR');",
+                  "  pm.expect(body).to.not.have.property('detail');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/register",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "1. Bước 1 — Đăng nhập, 2FA & Brute-force",
+      "item": [
+        {
+          "name": "1.1 Login truongphong (chưa bật 2FA)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & có access_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.access_token).to.be.a('string').and.not.empty;",
+                  "  pm.collectionVariables.set('truongphong_token', data.access_token);",
+                  "});",
+                  "const rt = pm.cookies.get('refresh_token');",
+                  "if (rt) { pm.collectionVariables.set('stolen_refresh_token', rt); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"truongphong\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "1.2 Khởi tạo 2FA — lấy secret & QR Base64",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & trả secret + qr_base64', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.secret).to.be.a('string').and.not.empty;",
+                  "  pm.expect(data.qr_base64).to.include('data:image/png;base64,');",
+                  "  pm.collectionVariables.set('totp_secret', data.secret);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/2fa/setup",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "2fa", "setup"]
+            }
+          }
+        },
+        {
+          "name": "1.3 Xác minh 2FA bằng {{otp_code}}",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & is_2fa_enabled = true', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().is_2fa_enabled).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"otp_code\": \"{{otp_code}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/2fa/verify",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "2fa", "verify"]
+            }
+          }
+        },
+        {
+          "name": "1.4 Login truongphong thiếu OTP (Expect 200 requires_2fa=true)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 requires_2fa: true', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().requires_2fa).to.eql(true);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"truongphong\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "1.5 Login truongphong kèm {{otp_code}} (Lưu RT_1 vào stolen_refresh_token)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & lưu token + RT_1', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.access_token).to.be.a('string').and.not.empty;",
+                  "  pm.collectionVariables.set('truongphong_token', data.access_token);",
+                  "  const setCookie = pm.response.headers.get('Set-Cookie') || '';",
+                  "  pm.expect(setCookie.toLowerCase()).to.include('httponly');",
+                  "  pm.expect(setCookie.toLowerCase()).to.include('samesite=strict');",
+                  "  const m = setCookie.match(/refresh_token=([^;]+)/);",
+                  "  if (m && m[1]) { pm.collectionVariables.set('stolen_refresh_token', m[1]); }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"truongphong\",\n  \"password\": \"{{demo_password}}\",\n  \"otp_code\": \"{{otp_code}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "1.6 [ATTACK] Brute-force sai mật khẩu (Gửi 6 lần -> lần 6 trả 429 ACCOUNT_LOCKED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Lần 1-5 trả 401 INVALID_CREDENTIALS, lần 6+ trả 429 ACCOUNT_LOCKED', function () {",
+                  "  pm.expect([401, 429]).to.include(pm.response.code);",
+                  "  const body = pm.response.json();",
+                  "  if (pm.response.code === 401) {",
+                  "    pm.expect(body.error_code).to.eql('INVALID_CREDENTIALS');",
+                  "  } else {",
+                  "    pm.expect(body.error_code).to.eql('ACCOUNT_LOCKED');",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Demo-IP", "value": "{{brute_ip}}" },
+              { "key": "User-Agent", "value": "BruteForce-Bot/1.0" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"nonexistent_attacker_probe\",\n  \"password\": \"WrongPass!123\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "2. Bước 2 — Step-up Auth (Tài liệu Mật & Đổi ngữ cảnh)",
+      "item": [
+        {
+          "name": "2.1 Danh sách tài liệu (GET /api/documents — không có content)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & không lộ trường content', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const list = pm.response.json();",
+                  "  pm.expect(list).to.be.an('array').and.not.empty;",
+                  "  list.forEach(d => pm.expect(d).to.not.have.property('content'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents"]
+            }
+          }
+        },
+        {
+          "name": "2.2 Mở doc_2 Nội bộ / SALES (Expect 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & có content', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().content).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/2",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "2"]
+            }
+          }
+        },
+        {
+          "name": "2.3 Mở doc_3 Mật / SALES chưa Step-up (Expect 403 STEP_UP_REQUIRED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 STEP_UP_REQUIRED', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('STEP_UP_REQUIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/3",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "3"]
+            }
+          }
+        },
+        {
+          "name": "2.4 Xác thực nâng cao Step-up OTP (POST /api/auth/step-up)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 Step-up thành công', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().step_up_verified_at).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"otp_code\": \"{{otp_code}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/step-up",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "step-up"]
+            }
+          }
+        },
+        {
+          "name": "2.5 Mở lại doc_3 sau Step-up (Expect 200 OK)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & hiển thị nội dung mật', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().content).to.be.a('string').and.not.empty;",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/3",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "3"]
+            }
+          }
+        },
+        {
+          "name": "2.6 [CONTEXT CHANGE] Đổi X-Demo-IP sang {{demo_ip}} mở doc_2 (Expect 403 STEP_UP_REQUIRED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Đổi X-Demo-IP phải bắt Step-up lại (403 STEP_UP_REQUIRED)', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('STEP_UP_REQUIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{demo_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/2",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "2"]
+            }
+          }
+        },
+        {
+          "name": "2.7 [CONTEXT CHANGE] Đổi User-Agent lạ mở doc_2 (Expect 403 STEP_UP_REQUIRED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Đổi User-Agent phải bắt Step-up lại (403 STEP_UP_REQUIRED)', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('STEP_UP_REQUIRED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "Suspicious-Foreign-Browser/9.9" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/2",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "2"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "3. Bước 3 — [ATTACK] Đánh cắp phiên (Token Reuse Attack)",
+      "item": [
+        {
+          "name": "3.1 Nạn nhân xoay vòng RT_1 -> nhận AT_2 và RT_2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 xoay vòng thành công (lưu AT_2 & RT_2, giữ nguyên RT_1 trong stolen_refresh_token)', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const data = pm.response.json();",
+                  "  pm.collectionVariables.set('truongphong_token', data.access_token);",
+                  "  const setCookie = pm.response.headers.get('Set-Cookie') || '';",
+                  "  const m = setCookie.match(/refresh_token=([^;]+)/);",
+                  "  if (m && m[1]) { pm.collectionVariables.set('victim_latest_refresh_token', m[1]); }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Cookie", "value": "refresh_token={{stolen_refresh_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/refresh",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "refresh"]
+            },
+            "description": "Gửi cookie RT_1 hợp lệ lần đầu. Khi demo kết hợp trình duyệt thật, trình duyệt sẽ tự làm bước này (chỉ cần bỏ qua 3.1, dán cookie RT_1 cũ từ DevTools vào `stolen_refresh_token` rồi bắn thẳng 3.2)."
+          }
+        },
+        {
+          "name": "3.2 [ATTACK] Kẻ tấn công gửi lại RT_1 cũ (Expect 401 TOKEN_REUSE_DETECTED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 TOKEN_REUSE_DETECTED (hủy toàn bộ phiên nạn nhân)', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('TOKEN_REUSE_DETECTED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Cookie", "value": "refresh_token={{stolen_refresh_token}}" },
+              { "key": "X-Demo-IP", "value": "198.51.100.77" },
+              { "key": "User-Agent", "value": "Attacker-Postman/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/refresh",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "refresh"]
+            },
+            "description": "ĐÓNG VAI KẺ TẤN CÔNG: Gửi lại refresh_token đã bị đánh cắp sau khi người dùng thật đã xoay token mới. Hệ thống lập tức trả 401 TOKEN_REUSE_DETECTED, đá văng trình duyệt thật và sinh dòng đỏ CRITICAL trên Audit Log."
+          }
+        },
+        {
+          "name": "3.3 Xác nhận AT_2 nạn nhân bị vô hiệu hóa ngay (Expect 401 SESSION_REVOKED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 SESSION_REVOKED cho Access Token đang sống', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('SESSION_REVOKED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/1",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "1"]
+            }
+          }
+        },
+        {
+          "name": "3.4 Xác nhận RT_2 nạn nhân bị vô hiệu hóa (Expect 401 SESSION_REVOKED)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 SESSION_REVOKED cho RT_2 (không nhầm sang TOKEN_REUSE_DETECTED)', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('SESSION_REVOKED');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Cookie", "value": "refresh_token={{victim_latest_refresh_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/refresh",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "refresh"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "4. Bước 4 — [ATTACK] Leo thang Đặc quyền (IDOR)",
+      "item": [
+        {
+          "name": "4.0 Lấy truongphong_sid đang hoạt động (GET /api/sessions)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & lưu truongphong_sid làm mục tiêu IDOR', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const sessions = pm.response.json();",
+                  "  const active = sessions.find(s => s.is_active);",
+                  "  if (active) { pm.collectionVariables.set('truongphong_sid', active.id); }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{truongphong_token}}" },
+              { "key": "X-Demo-IP", "value": "{{origin_ip}}" },
+              { "key": "User-Agent", "value": "{{origin_ua}}" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/sessions",
+              "host": ["{{base_url}}"],
+              "path": ["api", "sessions"]
+            },
+            "description": "Chạy bước này khi truongphong đang đăng nhập (hoặc đăng nhập lại bước 1.5 sau khi demo Token Theft) để tự lấy sid lưu vào {{truongphong_sid}} cho request 4.5 và 5.5."
+          }
+        },
+        {
+          "name": "4.1 Login nhanvien (STAFF / SALES)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & lưu nhanvien_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.collectionVariables.set('nhanvien_token', pm.response.json().access_token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Demo-IP", "value": "10.10.20.20" },
+              { "key": "User-Agent", "value": "MiniIAM-Staff-Browser/1.0" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"nhanvien\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "4.2 [ATTACK IDOR] nhanvien đọc doc_3 CONFIDENTIAL SALES (Expect 403 FORBIDDEN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 FORBIDDEN', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{nhanvien_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.20.20" },
+              { "key": "User-Agent", "value": "MiniIAM-Staff-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/3",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "3"]
+            }
+          }
+        },
+        {
+          "name": "4.3 [ATTACK IDOR] nhanvien đọc doc_4 CONFIDENTIAL IT_SEC (Expect 403 FORBIDDEN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 FORBIDDEN & sinh log IDOR_OR_FORBIDDEN CRITICAL', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{nhanvien_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.20.20" },
+              { "key": "User-Agent", "value": "MiniIAM-Staff-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/documents/4",
+              "host": ["{{base_url}}"],
+              "path": ["api", "documents", "4"]
+            }
+          }
+        },
+        {
+          "name": "4.4 [ATTACK] nhanvien đọc /api/audit-logs (Expect 403 FORBIDDEN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 FORBIDDEN & sinh log UNAUTHORIZED_AUDIT_ACCESS CRITICAL', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{nhanvien_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.20.20" },
+              { "key": "User-Agent", "value": "MiniIAM-Staff-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/audit-logs",
+              "host": ["{{base_url}}"],
+              "path": ["api", "audit-logs"]
+            }
+          }
+        },
+        {
+          "name": "4.5 [ATTACK IDOR] nhanvien xóa phiên của truongphong (Expect 403 FORBIDDEN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 FORBIDDEN khi xóa phiên user khác', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{nhanvien_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.20.20" },
+              { "key": "User-Agent", "value": "MiniIAM-Staff-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/sessions/{{truongphong_sid}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "sessions", "{{truongphong_sid}}"]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "5. Bước 5 — Truy vết Audit Log & Thu hồi Phiên (Admin)",
+      "item": [
+        {
+          "name": "5.1 Login admin (ADMIN / IT_SEC)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & lưu admin_token', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.collectionVariables.set('admin_token', pm.response.json().access_token);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "X-Demo-IP", "value": "10.10.30.30" },
+              { "key": "User-Agent", "value": "MiniIAM-Admin-Browser/1.0" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin\",\n  \"password\": \"{{demo_password}}\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "5.2 Xem toàn bộ Audit Logs (GET /api/audit-logs)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & trả danh sách log', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json()).to.be.an('array');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.30.30" },
+              { "key": "User-Agent", "value": "MiniIAM-Admin-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/audit-logs?limit=100",
+              "host": ["{{base_url}}"],
+              "path": ["api", "audit-logs"],
+              "query": [
+                { "key": "limit", "value": "100" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "5.3 Lọc cảnh báo đỏ CRITICAL (GET /api/audit-logs?severity=CRITICAL)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & toàn bộ dòng đều mức CRITICAL', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const list = pm.response.json();",
+                  "  list.forEach(e => pm.expect(e.severity).to.eql('CRITICAL'));",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.30.30" },
+              { "key": "User-Agent", "value": "MiniIAM-Admin-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/audit-logs?severity=CRITICAL&limit=50",
+              "host": ["{{base_url}}"],
+              "path": ["api", "audit-logs"],
+              "query": [
+                { "key": "severity", "value": "CRITICAL" },
+                { "key": "limit", "value": "50" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "5.4 Xem toàn bộ phiên đang hoạt động (?all=true & lưu truongphong_sid)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200 & trả danh sách phiên', function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  const sessions = pm.response.json();",
+                  "  pm.expect(sessions).to.be.an('array');",
+                  "  const active = sessions.find(s => s.is_active);",
+                  "  if (active && !pm.collectionVariables.get('truongphong_sid')) {",
+                  "    pm.collectionVariables.set('truongphong_sid', active.id);",
+                  "  }",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.30.30" },
+              { "key": "User-Agent", "value": "MiniIAM-Admin-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/sessions?all=true",
+              "host": ["{{base_url}}"],
+              "path": ["api", "sessions"],
+              "query": [
+                { "key": "all", "value": "true" }
+              ]
+            }
+          }
+        },
+        {
+          "name": "5.5 Thu hồi từ xa phiên {{truongphong_sid}} (DELETE /api/sessions/{sid})",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200/204 thu hồi phiên thành công', function () {",
+                  "  pm.expect([200, 204]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.30.30" },
+              { "key": "User-Agent", "value": "MiniIAM-Admin-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/sessions/{{truongphong_sid}}",
+              "host": ["{{base_url}}"],
+              "path": ["api", "sessions", "{{truongphong_sid}}"]
+            }
+          }
+        },
+        {
+          "name": "5.6 Đăng xuất phiên hiện tại (POST /api/auth/logout)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 200/204 đăng xuất thành công', function () {",
+                  "  pm.expect([200, 204]).to.include(pm.response.code);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{nhanvien_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.20.20" },
+              { "key": "User-Agent", "value": "MiniIAM-Staff-Browser/1.0" }
+            ],
+            "url": {
+              "raw": "{{base_url}}/api/auth/logout",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "logout"]
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

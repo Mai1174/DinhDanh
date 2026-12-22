@@ -1,83 +1,86 @@
-"""Dependencies xác thực & phân quyền dùng chung (STUB — khóa chữ ký từ Ngày 1).
+"""Xác thực phiên và phân quyền tài liệu dùng chung."""
 
-TV1 tạo khung chữ ký hàm theo Mục 5.
-TV2 sở hữu và viết ruột logic trong nhánh feat/tv2-session-authz.
-"""
-
-import logging
-
-from fastapi import Depends, HTTPException, Request, status
+import jwt
+from fastapi import Depends, HTTPException, Request
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.models import Document, User, UserSession
 from app.schemas import ErrorCode
-
-logger = logging.getLogger(__name__)
+from app.utils.request import get_client_ip, get_user_agent
+from app.utils.time import ensure_utc, utcnow
 
 
 def get_current_session_user(
     request: Request,
     db: Session = Depends(get_db),
 ) -> tuple[User, UserSession]:
-    """Xác minh Bearer JWT và kiểm tra session.is_active == True trong DB.
+    parts = request.headers.get("Authorization", "").split()
+    invalid = HTTPException(401, {
+        "error_code": ErrorCode.INVALID_CREDENTIALS.value,
+        "message": "Thiếu hoặc sai mã truy cập.",
+    })
+    if len(parts) != 2 or parts[0].lower() != "bearer":
+        raise invalid
+    try:
+        claims = jwt.decode(
+            parts[1], settings.JWT_SECRET, algorithms=["HS256"],
+            options={"require": ["sub", "sid", "type", "iat", "exp"]},
+        )
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(401, {
+            "error_code": ErrorCode.TOKEN_EXPIRED.value,
+            "message": "Mã truy cập đã hết hạn.",
+        }) from None
+    except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError):
+        raise invalid from None
 
-    TODO (TV2):
-    - Trích xuất Bearer token từ header Authorization.
-    - Giải mã/xác minh JWT HS256 (hết hạn -> 401 TOKEN_EXPIRED).
-    - Truy vấn User và UserSession; bắt buộc kiểm tra session.is_active == True
-      (nếu đã thu hồi / reuse detected -> 401 SESSION_REVOKED).
-    - Cập nhật session.last_seen_at.
-    """
-    logger.info(
-        "[STUB] get_current_session_user called: path=%s, db=%s",
-        request.url.path,
-        type(db).__name__,
-    )
-    raise HTTPException(
-        status_code=status.HTTP_401_UNAUTHORIZED,
-        detail={
+    sid = claims["sid"]
+    if claims["type"] != "access" or not isinstance(sid, str) or not sid:
+        raise invalid
+
+    # Lấy quyền hiện tại từ DB, kể cả khi JWT còn hạn.
+    session = db.scalar(select(UserSession).where(
+        UserSession.id == sid, UserSession.is_active.is_(True)
+    ))
+    if session is None or session.user is None:
+        raise HTTPException(401, {
             "error_code": ErrorCode.SESSION_REVOKED.value,
-            "message": "Chưa triển khai get_current_session_user (stub TV2)",
-        },
-    )
+            "message": "Phiên đăng nhập không còn hiệu lực.",
+        })
+    if claims["sub"] != str(session.user_id):
+        raise invalid
+
+    session.last_seen_at = utcnow()
+    db.commit()
+    return session.user, session
 
 
 def check_doc_access(user: User, doc: Document) -> bool:
-    """Kiểm tra quyền truy cập tài liệu theo RBAC + ABAC.
-
-    TODO (TV2):
-    - PUBLIC: mọi user đã xác thực đều xem được.
-    - INTERNAL: cùng department hoặc role == ADMIN.
-    - CONFIDENTIAL: chỉ MANAGER cùng department hoặc role == ADMIN.
-    """
-    logger.info(
-        "[STUB] check_doc_access called: user=%s, doc_id=%s",
-        getattr(user, "username", None),
-        getattr(doc, "id", None),
-    )
-    # Fail-closed mặc định trong khi chờ TV2 triển khai
+    same_department = user.department == doc.department
+    if doc.classification == "PUBLIC":
+        return True
+    if doc.classification == "INTERNAL":
+        return user.role == "ADMIN" or same_department
+    if doc.classification == "CONFIDENTIAL":
+        return user.role == "ADMIN" or (user.role == "MANAGER" and same_department)
     return False
 
 
 def require_step_up(session: UserSession, request: Request, doc: Document) -> None:
-    """Bắt buộc xác thực nâng cao (Step-up OTP) theo ngữ cảnh IP/UA và loại tài liệu (Cách A).
-
-    TODO (TV2):
-    1. Lấy current_ip = get_client_ip(request) và current_ua = get_user_agent(request)
-       từ app.utils.request.
-    2. Đổi ngữ cảnh (current_ip != session.ip_address hoặc current_ua != session.user_agent):
-       luôn ném HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...})
-       (không tái sử dụng step_up_verified_at của ngữ cảnh IP/UA cũ).
-    3. Tài liệu CONFIDENTIAL (trên đúng IP/UA phiên gốc):
-       kiểm tra session.step_up_verified_at != None và
-       (utcnow() - session.step_up_verified_at).total_seconds() <= STEP_UP_TTL_SECONDS (180s);
-       quá hạn hoặc None -> ném HTTPException(403, {"error_code": "STEP_UP_REQUIRED", ...}).
-    """
-    logger.info(
-        "[STUB] require_step_up called: session_id=%s, doc_id=%s, path=%s",
-        getattr(session, "id", None),
-        getattr(doc, "id", None),
-        request.url.path,
-    )
-    pass
+    changed = (get_client_ip(request) != session.ip_address
+               or get_user_agent(request) != session.user_agent)
+    if not changed:
+        if doc.classification != "CONFIDENTIAL":
+            return
+        verified = ensure_utc(session.step_up_verified_at)
+        if verified is not None:
+            age = (utcnow() - verified).total_seconds()
+            if 0 <= age <= settings.STEP_UP_TTL_SECONDS:
+                return
+    raise HTTPException(403, {
+        "error_code": ErrorCode.STEP_UP_REQUIRED.value,
+        "message": "Cần xác thực lại bằng OTP để truy cập tài liệu.",
+    })

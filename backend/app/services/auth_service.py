@@ -136,6 +136,11 @@ def is_user_locked(user: User, now: datetime) -> bool:
 
 def record_failed_user_attempt(user: User, now: datetime) -> bool:
     """Tăng users.failed_login_attempts; trả True nếu vừa kích hoạt khóa 5 phút."""
+    locked_until = ensure_utc(user.locked_until)
+    if locked_until is not None and locked_until <= now:
+        user.failed_login_attempts = 0
+        user.locked_until = None
+
     user.failed_login_attempts = (user.failed_login_attempts or 0) + 1
     if user.failed_login_attempts >= settings.MAX_FAILED_LOGIN_ATTEMPTS:
         user.locked_until = now + timedelta(minutes=settings.LOCKOUT_MINUTES)
