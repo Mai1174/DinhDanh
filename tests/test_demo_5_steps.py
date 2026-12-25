@@ -169,13 +169,32 @@ def _parse_iso_datetime(value: str) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+ADMIN_UA = "MiniIAM-Admin-Browser/1.0"
+
+
+def _login_admin_headers(client: httpx.Client) -> dict[str, str]:
+    """Đăng nhập admin bằng IP riêng ADMIN_IP và trả về Authorization + context headers."""
+    resp = client.post(
+        "/api/auth/login",
+        json={"username": "admin", "password": DEMO_PASSWORD},
+        headers=_context_headers(ADMIN_IP, ADMIN_UA),
+    )
+    assert resp.status_code == 200, (
+        f"Đăng nhập admin thất bại (đã chạy `python seed.py --reset` chưa?): "
+        f"{resp.status_code} {resp.text}"
+    )
+    token = resp.json().get("access_token")
+    assert isinstance(token, str) and token, f"admin login thiếu access_token: {resp.text}"
+    return _bearer(token, ADMIN_IP, ADMIN_UA)
+
+
 # ---------------------------------------------------------------------------
 # Kiểm tra kết nối API & chuẩn hóa lỗi 422
 # ---------------------------------------------------------------------------
 
 
 def test_00_health_and_validation_error_format() -> None:
-    """API sống ở /api/health và lỗi validation 422 trả top-level VALIDATION_ERROR."""
+    """API sống ở /api/health, lỗi 422 trả top-level VALIDATION_ERROR và /register chặn ẩn danh."""
     with _new_client() as client:
         try:
             health = client.get("/api/health")
@@ -188,9 +207,21 @@ def test_00_health_and_validation_error_format() -> None:
         assert health.status_code == 200, f"/api/health trả {health.status_code}: {health.text}"
         assert health.json().get("status") == "ok"
 
-        # Gửi body sai schema -> phải trả 422 đúng format {"error_code": "VALIDATION_ERROR", "message": ...}
-        bad_reg = client.post("/api/auth/register", json={})
-        _assert_error(bad_reg, 422, "VALIDATION_ERROR")
+        # Gửi body sai schema vào endpoint public /api/auth/login -> phải trả 422 VALIDATION_ERROR
+        bad_login = client.post("/api/auth/login", json={})
+        _assert_error(bad_login, 422, "VALIDATION_ERROR")
+
+        # POST /api/auth/register chỉ cho ADMIN gọi: không có Bearer token -> 401 INVALID_CREDENTIALS
+        unauth_reg = client.post(
+            "/api/auth/register",
+            json={
+                "username": "anon_probe_user",
+                "password": DEMO_PASSWORD,
+                "role": "STAFF",
+                "department": "SALES",
+            },
+        )
+        _assert_error(unauth_reg, 401, "INVALID_CREDENTIALS")
 
 
 # ---------------------------------------------------------------------------
@@ -207,6 +238,9 @@ def test_01_bruteforce_and_lockout() -> None:
     brute_ua = "MiniIAM-BruteForce-Test/1.0"
 
     with _new_client() as client:
+        # Đăng nhập admin trên ADMIN_IP (tách biệt với brute_ip_1/2) để tạo tài khoản test riêng
+        admin_headers = _login_admin_headers(client)
+
         # Tạo user riêng để không làm khóa các tài khoản seed cho kịch bản 2..6
         reg_resp = client.post(
             "/api/auth/register",
@@ -216,7 +250,7 @@ def test_01_bruteforce_and_lockout() -> None:
                 "role": "STAFF",
                 "department": "SALES",
             },
-            headers=_context_headers(brute_ip_1, brute_ua),
+            headers=admin_headers,
         )
         assert reg_resp.status_code == 201, f"Register thất bại: {reg_resp.status_code} {reg_resp.text}"
         reg_data = reg_resp.json()
@@ -234,7 +268,7 @@ def test_01_bruteforce_and_lockout() -> None:
                 "role": "STAFF",
                 "department": "SALES",
             },
-            headers=_context_headers(brute_ip_1, brute_ua),
+            headers=admin_headers,
         )
         _assert_error(dup_resp, 403, "FORBIDDEN")
 
@@ -695,6 +729,32 @@ def test_05_idor_and_privilege_escalation() -> None:
         else:
             _assert_error(nv_all_sessions, 403, "FORBIDDEN")
 
+        # 8. [Leo thang đặc quyền] nhanvien (STAFF) gọi POST /api/auth/register -> 403 FORBIDDEN + log CRITICAL
+        nv_register = client.post(
+            "/api/auth/register",
+            json={
+                "username": f"qa_privesc_nv_{uuid.uuid4().hex[:6]}",
+                "password": DEMO_PASSWORD,
+                "role": "ADMIN",
+                "department": "IT_SEC",
+            },
+            headers=nv_headers,
+        )
+        _assert_error(nv_register, 403, "FORBIDDEN")
+
+        # 9. [Leo thang đặc quyền] truongphong (MANAGER) gọi POST /api/auth/register -> 403 FORBIDDEN
+        tp_register = client.post(
+            "/api/auth/register",
+            json={
+                "username": f"qa_privesc_tp_{uuid.uuid4().hex[:6]}",
+                "password": DEMO_PASSWORD,
+                "role": "STAFF",
+                "department": "SALES",
+            },
+            headers=_bearer(tp_at, TRUONGPHONG_INIT_IP, TRUONGPHONG_INIT_UA),
+        )
+        _assert_error(tp_register, 403, "FORBIDDEN")
+
 
 # ---------------------------------------------------------------------------
 # Nhóm 6: Đối soát Audit Log, Thu hồi Phiên từ xa & Đăng xuất
@@ -711,16 +771,7 @@ def test_06_audit_log_verification_and_admin_revoke() -> None:
 
     with _new_client() as client:
         # 1. Đăng nhập admin (ADMIN / IT_SEC)
-        admin_login = client.post(
-            "/api/auth/login",
-            json={"username": "admin", "password": DEMO_PASSWORD},
-            headers=_context_headers(ADMIN_IP, "MiniIAM-Admin-Browser/1.0"),
-        )
-        assert admin_login.status_code == 200, (
-            f"Đăng nhập admin thất bại: {admin_login.status_code} {admin_login.text}"
-        )
-        admin_at = admin_login.json()["access_token"]
-        admin_headers = _bearer(admin_at, ADMIN_IP, "MiniIAM-Admin-Browser/1.0")
+        admin_headers = _login_admin_headers(client)
 
         # 2. Admin xem toàn bộ phiên hệ thống (?all=true) và thu hồi phiên của truongphong
         all_sessions_resp = client.get("/api/sessions?all=true", headers=admin_headers)
@@ -828,3 +879,186 @@ def test_06_audit_log_verification_and_admin_revoke() -> None:
         assert {"TOKEN_REUSE_DETECTED", "IDOR_OR_FORBIDDEN", "UNAUTHORIZED_AUDIT_ACCESS"}.issubset(
             crit_actions
         ), f"Thiếu cảnh báo CRITICAL bắt buộc, hiện có: {crit_actions}"
+        assert any(
+            e["action"] == "IDOR_OR_FORBIDDEN" and e.get("target") == "auth:register"
+            for e in crit_logs
+        ), "Thiếu bản ghi CRITICAL IDOR_OR_FORBIDDEN cho target='auth:register'"
+
+
+# ---------------------------------------------------------------------------
+# Nhóm 7: Chống Brute-force OTP trên /api/auth/2fa/verify & /api/auth/step-up
+# ---------------------------------------------------------------------------
+
+
+def test_07_otp_bruteforce_lockout() -> None:
+    """Nhập sai OTP 5 lần ở /2fa/verify và /step-up -> lần 1..5 trả 401 INVALID_TOTP, lần 6+ trả 429 ACCOUNT_LOCKED."""
+    suffix = uuid.uuid4().hex[:8]
+    a = int(suffix[:2], 16) % 250 + 1
+    b = int(suffix[2:4], 16) % 250 + 1
+    c = int(suffix[4:6], 16) % 250 + 1
+    d = int(suffix[6:8], 16) % 250 + 1
+
+    verify_user = f"qa_otp_verify_{suffix}"
+    verify_ip_1 = f"10.97.{a}.{b}"
+    verify_ip_2 = f"10.96.{c}.{d}"
+
+    stepup_user = f"qa_otp_stepup_{suffix}"
+    stepup_ip_1 = f"10.95.{a}.{b}"
+    stepup_ip_2 = f"10.94.{c}.{d}"
+
+    otp_ua = "MiniIAM-OTP-Lockout-Test/1.0"
+
+    with _new_client() as client:
+        admin_headers = _login_admin_headers(client)
+
+        # --- Nhánh 1: Brute-force OTP trên POST /api/auth/2fa/verify ---
+        reg_verify = client.post(
+            "/api/auth/register",
+            json={
+                "username": verify_user,
+                "password": DEMO_PASSWORD,
+                "role": "STAFF",
+                "department": "SALES",
+            },
+            headers=admin_headers,
+        )
+        assert reg_verify.status_code == 201, f"Tạo {verify_user} thất bại: {reg_verify.text}"
+
+        login_verify = client.post(
+            "/api/auth/login",
+            json={"username": verify_user, "password": DEMO_PASSWORD},
+            headers=_context_headers(verify_ip_1, otp_ua),
+        )
+        assert login_verify.status_code == 200, f"Login {verify_user} thất bại: {login_verify.text}"
+        verify_at = login_verify.json()["access_token"]
+
+        setup_verify = client.post(
+            "/api/auth/2fa/setup",
+            headers=_bearer(verify_at, verify_ip_1, otp_ua),
+        )
+        assert setup_verify.status_code == 200, f"2fa/setup {verify_user} thất bại: {setup_verify.text}"
+        verify_secret = setup_verify.json()["secret"]
+
+        # Lần sai 1..5 -> đều trả 401 INVALID_TOTP (lần 5 kích hoạt khóa 5 phút cho cả user & IP)
+        for _ in range(5):
+            bad_resp = client.post(
+                "/api/auth/2fa/verify",
+                json={"otp_code": _wrong_totp(verify_secret)},
+                headers=_bearer(verify_at, verify_ip_1, otp_ua),
+            )
+            _assert_error(bad_resp, 401, "INVALID_TOTP")
+
+        # Lần 6 gửi ĐÚNG OTP vẫn phải bị chặn 429 ACCOUNT_LOCKED
+        locked_verify = client.post(
+            "/api/auth/2fa/verify",
+            json={"otp_code": _totp_now(verify_secret)},
+            headers=_bearer(verify_at, verify_ip_1, otp_ua),
+        )
+        _assert_error(locked_verify, 429, "ACCOUNT_LOCKED")
+
+        # Điều kiện OR (user bị khóa): đổi sang IP khác vẫn bị 429 ACCOUNT_LOCKED
+        locked_verify_other_ip = client.post(
+            "/api/auth/2fa/verify",
+            json={"otp_code": _totp_now(verify_secret)},
+            headers=_bearer(verify_at, verify_ip_2, otp_ua),
+        )
+        _assert_error(locked_verify_other_ip, 429, "ACCOUNT_LOCKED")
+
+        # Điều kiện OR (IP bị khóa): thử login tài khoản khác từ verify_ip_1 bị chặn ngay 429 ACCOUNT_LOCKED
+        locked_verify_ip = client.post(
+            "/api/auth/login",
+            json={"username": f"ghost_{suffix}", "password": DEMO_PASSWORD},
+            headers=_context_headers(verify_ip_1, otp_ua),
+        )
+        _assert_error(locked_verify_ip, 429, "ACCOUNT_LOCKED")
+
+        # --- Nhánh 2: Brute-force OTP trên POST /api/auth/step-up ---
+        reg_stepup = client.post(
+            "/api/auth/register",
+            json={
+                "username": stepup_user,
+                "password": DEMO_PASSWORD,
+                "role": "MANAGER",
+                "department": "SALES",
+            },
+            headers=admin_headers,
+        )
+        assert reg_stepup.status_code == 201, f"Tạo {stepup_user} thất bại: {reg_stepup.text}"
+
+        login_stepup = client.post(
+            "/api/auth/login",
+            json={"username": stepup_user, "password": DEMO_PASSWORD},
+            headers=_context_headers(stepup_ip_1, otp_ua),
+        )
+        assert login_stepup.status_code == 200, f"Login {stepup_user} thất bại: {login_stepup.text}"
+        stepup_at = login_stepup.json()["access_token"]
+
+        setup_stepup = client.post(
+            "/api/auth/2fa/setup",
+            headers=_bearer(stepup_at, stepup_ip_1, otp_ua),
+        )
+        assert setup_stepup.status_code == 200, f"2fa/setup {stepup_user} thất bại: {setup_stepup.text}"
+        stepup_secret = setup_stepup.json()["secret"]
+
+        enable_stepup_2fa = client.post(
+            "/api/auth/2fa/verify",
+            json={"otp_code": _totp_now(stepup_secret)},
+            headers=_bearer(stepup_at, stepup_ip_1, otp_ua),
+        )
+        assert enable_stepup_2fa.status_code == 200, (
+            f"Bật 2FA cho {stepup_user} thất bại: {enable_stepup_2fa.text}"
+        )
+
+        # Lần sai 1..5 trên /api/auth/step-up -> đều trả 401 INVALID_TOTP (lần 5 kích hoạt khóa 5 phút)
+        for _ in range(5):
+            bad_stepup = client.post(
+                "/api/auth/step-up",
+                json={"otp_code": _wrong_totp(stepup_secret)},
+                headers=_bearer(stepup_at, stepup_ip_1, otp_ua),
+            )
+            _assert_error(bad_stepup, 401, "INVALID_TOTP")
+
+        # Lần 6 gửi ĐÚNG OTP tới /api/auth/step-up vẫn phải bị chặn 429 ACCOUNT_LOCKED
+        locked_stepup = client.post(
+            "/api/auth/step-up",
+            json={"otp_code": _totp_now(stepup_secret)},
+            headers=_bearer(stepup_at, stepup_ip_1, otp_ua),
+        )
+        _assert_error(locked_stepup, 429, "ACCOUNT_LOCKED")
+
+        # Điều kiện OR (user bị khóa dùng chung với /login và /step-up từ IP khác)
+        locked_stepup_other_ip = client.post(
+            "/api/auth/step-up",
+            json={"otp_code": _totp_now(stepup_secret)},
+            headers=_bearer(stepup_at, stepup_ip_2, otp_ua),
+        )
+        _assert_error(locked_stepup_other_ip, 429, "ACCOUNT_LOCKED")
+
+        locked_stepup_login = client.post(
+            "/api/auth/login",
+            json={
+                "username": stepup_user,
+                "password": DEMO_PASSWORD,
+                "otp_code": _totp_now(stepup_secret),
+            },
+            headers=_context_headers(stepup_ip_2, otp_ua),
+        )
+        _assert_error(locked_stepup_login, 429, "ACCOUNT_LOCKED")
+
+        # Đối soát Audit Log: cả 2 tài khoản đều có bản ghi ACCOUNT_LOCKED (DENIED, WARN)
+        locked_logs_resp = client.get(
+            "/api/audit-logs?action=ACCOUNT_LOCKED&limit=50",
+            headers=admin_headers,
+        )
+        assert locked_logs_resp.status_code == 200
+        locked_logs = _extract_items(locked_logs_resp.json())
+        locked_usernames = {
+            e.get("username")
+            for e in locked_logs
+            if e.get("status") == "DENIED" and e.get("severity") == "WARN"
+        }
+        assert {verify_user, stepup_user}.issubset(locked_usernames), (
+            f"Thiếu audit log ACCOUNT_LOCKED cho brute-force OTP: "
+            f"cần {{{verify_user!r}, {stepup_user!r}}}, nhận {locked_usernames!r}"
+        )
+
