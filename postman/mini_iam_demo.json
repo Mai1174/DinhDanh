@@ -135,6 +135,40 @@
               "raw": "{}"
             },
             "url": {
+              "raw": "{{base_url}}/api/auth/login",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "login"]
+            }
+          }
+        },
+        {
+          "name": "0.3 Chặn đăng ký ẩn danh không có token (POST /api/auth/register -> 401 INVALID_CREDENTIALS)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 401 INVALID_CREDENTIALS khi gọi /auth/register không có Bearer token', function () {",
+                  "  pm.response.to.have.status(401);",
+                  "  const body = pm.response.json();",
+                  "  pm.expect(body.error_code).to.eql('INVALID_CREDENTIALS');",
+                  "  pm.expect(body).to.not.have.property('detail');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"anon_probe_user\",\n  \"password\": \"{{demo_password}}\",\n  \"role\": \"STAFF\",\n  \"department\": \"SALES\"\n}"
+            },
+            "url": {
               "raw": "{{base_url}}/api/auth/register",
               "host": ["{{base_url}}"],
               "path": ["api", "auth", "register"]
@@ -910,6 +944,41 @@
               "path": ["api", "sessions", "{{truongphong_sid}}"]
             }
           }
+        },
+        {
+          "name": "4.6 [ATTACK] nhanvien tạo tài khoản qua POST /api/auth/register (Expect 403 FORBIDDEN)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 403 FORBIDDEN & sinh log IDOR_OR_FORBIDDEN CRITICAL cho auth:register', function () {",
+                  "  pm.response.to.have.status(403);",
+                  "  pm.expect(pm.response.json().error_code).to.eql('FORBIDDEN');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{nhanvien_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.20.20" },
+              { "key": "User-Agent", "value": "MiniIAM-Staff-Browser/1.0" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"hacker_backdoor\",\n  \"password\": \"{{demo_password}}\",\n  \"role\": \"ADMIN\",\n  \"department\": \"IT_SEC\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/register",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "register"]
+            }
+          }
         }
       ]
     },
@@ -1111,6 +1180,44 @@
               "raw": "{{base_url}}/api/auth/logout",
               "host": ["{{base_url}}"],
               "path": ["api", "auth", "logout"]
+            }
+          }
+        },
+        {
+          "name": "5.7 Admin tạo tài khoản nội bộ mới (POST /api/auth/register -> Expect 201 Created)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('HTTP 201 ADMIN tạo tài khoản nội bộ mới thành công', function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  const data = pm.response.json();",
+                  "  pm.expect(data.role).to.eql('STAFF');",
+                  "  pm.expect(data.department).to.eql('SALES');",
+                  "  pm.expect(data.is_2fa_enabled).to.eql(false);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{admin_token}}" },
+              { "key": "X-Demo-IP", "value": "10.10.30.30" },
+              { "key": "User-Agent", "value": "MiniIAM-Admin-Browser/1.0" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"demo_staff_{{$timestamp}}\",\n  \"password\": \"{{demo_password}}\",\n  \"role\": \"STAFF\",\n  \"department\": \"SALES\"\n}"
+            },
+            "url": {
+              "raw": "{{base_url}}/api/auth/register",
+              "host": ["{{base_url}}"],
+              "path": ["api", "auth", "register"]
             }
           }
         }
