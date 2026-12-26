@@ -1,7 +1,7 @@
 {
   "info": {
     "_postman_id": "8f1d4e62-2026-4b1a-9a6e-mini-iam-tv6",
-    "name": "Mini-IAM & Secure Document Portal — Demo 5 Bước & Tấn công (TV6)",
+    "name": "Demo Mini-IAM (TV6)",
     "description": "Bộ Postman Collection chuẩn cho QA kiểm thử thủ công và trình diễn trực tiếp 5 kịch bản Demo bảo vệ đồ án (Token Theft, IDOR, Step-up đổi X-Demo-IP/User-Agent, Truy vết Audit Log).\n\nHướng dẫn nhanh:\n1. Khởi động Backend sau khi chạy `python seed.py --reset` tại `backend/`.\n2. Toàn bộ biến (`base_url`, `truongphong_token`, `stolen_refresh_token`, `otp_code`, `demo_ip`...) đã khai báo sẵn trong tab Variables của Collection.\n3. Khi demo Bước 3 (Token Theft) kết hợp trình duyệt thật: copy giá trị cookie `refresh_token` cũ dán vào biến `stolen_refresh_token`, sau khi trình duyệt đã xoay token mới thì bấm gửi request `3.2 [ATTACK] Gửi lại RT_1 cũ`.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
@@ -79,10 +79,10 @@
   ],
   "item": [
     {
-      "name": "0. Health & Validation Check",
+      "name": "0. Kiểm tra ban đầu",
       "item": [
         {
-          "name": "0.1 Kiểm tra sống Backend (GET /api/health)",
+          "name": "0.1 Ping server",
           "event": [
             {
               "listen": "test",
@@ -108,7 +108,7 @@
           }
         },
         {
-          "name": "0.2 Kiểm tra chuẩn lỗi 422 VALIDATION_ERROR",
+          "name": "0.2 Test lỗi nhập thiếu (422)",
           "event": [
             {
               "listen": "test",
@@ -142,7 +142,7 @@
           }
         },
         {
-          "name": "0.3 Chặn đăng ký ẩn danh không có token (POST /api/auth/register -> 401 INVALID_CREDENTIALS)",
+          "name": "0.3 Tạo tài khoản không token (401)",
           "event": [
             {
               "listen": "test",
@@ -178,7 +178,7 @@
       ]
     },
     {
-      "name": "1. Bước 1 — Đăng nhập, 2FA & Brute-force",
+      "name": "1. Đăng nhập, 2FA và Brute-force",
       "item": [
         {
           "name": "1.1 Login truongphong (chưa bật 2FA)",
@@ -219,7 +219,7 @@
           }
         },
         {
-          "name": "1.2 Khởi tạo 2FA — lấy secret & QR Base64",
+          "name": "1.2 Tạo QR bật 2FA",
           "event": [
             {
               "listen": "test",
@@ -252,7 +252,7 @@
           }
         },
         {
-          "name": "1.3 Xác minh 2FA bằng {{otp_code}}",
+          "name": "1.3 Xác nhận mã OTP",
           "event": [
             {
               "listen": "test",
@@ -287,7 +287,7 @@
           }
         },
         {
-          "name": "1.4 Login truongphong thiếu OTP (Expect 200 requires_2fa=true)",
+          "name": "1.4 Login thiếu OTP",
           "event": [
             {
               "listen": "test",
@@ -321,7 +321,7 @@
           }
         },
         {
-          "name": "1.5 Login truongphong kèm {{otp_code}} (Lưu RT_1 vào stolen_refresh_token)",
+          "name": "1.5 Login có OTP (lưu RT_1)",
           "event": [
             {
               "listen": "test",
@@ -362,7 +362,7 @@
           }
         },
         {
-          "name": "1.6 [ATTACK] Brute-force sai mật khẩu (Gửi 6 lần -> lần 6 trả 429 ACCOUNT_LOCKED)",
+          "name": "1.6 Thử brute-force sai mật khẩu",
           "event": [
             {
               "listen": "test",
@@ -403,10 +403,10 @@
       ]
     },
     {
-      "name": "2. Bước 2 — Step-up Auth (Tài liệu Mật & Đổi ngữ cảnh)",
+      "name": "2. Step-up và đổi IP",
       "item": [
         {
-          "name": "2.1 Danh sách tài liệu (GET /api/documents — không có content)",
+          "name": "2.1 Xem danh sách tài liệu",
           "event": [
             {
               "listen": "test",
@@ -438,7 +438,7 @@
           }
         },
         {
-          "name": "2.2 Mở doc_2 Nội bộ / SALES (Expect 200 OK)",
+          "name": "2.2 Mở doc 2 (nội bộ)",
           "event": [
             {
               "listen": "test",
@@ -468,7 +468,7 @@
           }
         },
         {
-          "name": "2.3 Mở doc_3 Mật / SALES chưa Step-up (Expect 403 STEP_UP_REQUIRED)",
+          "name": "2.3 Mở doc 3 khi chưa step-up",
           "event": [
             {
               "listen": "test",
@@ -498,7 +498,7 @@
           }
         },
         {
-          "name": "2.4 Xác thực nâng cao Step-up OTP (POST /api/auth/step-up)",
+          "name": "2.4 Gửi OTP step-up",
           "event": [
             {
               "listen": "test",
@@ -533,7 +533,7 @@
           }
         },
         {
-          "name": "2.5 Mở lại doc_3 sau Step-up (Expect 200 OK)",
+          "name": "2.5 Mở lại doc 3 sau step-up",
           "event": [
             {
               "listen": "test",
@@ -563,7 +563,7 @@
           }
         },
         {
-          "name": "2.6 [CONTEXT CHANGE] Đổi X-Demo-IP sang {{demo_ip}} mở doc_2 (Expect 403 STEP_UP_REQUIRED)",
+          "name": "2.6 Đổi IP mở thử doc 2",
           "event": [
             {
               "listen": "test",
@@ -593,7 +593,7 @@
           }
         },
         {
-          "name": "2.7 [CONTEXT CHANGE] Đổi User-Agent lạ mở doc_2 (Expect 403 STEP_UP_REQUIRED)",
+          "name": "2.7 Đổi User-Agent mở thử doc 2",
           "event": [
             {
               "listen": "test",
@@ -625,10 +625,10 @@
       ]
     },
     {
-      "name": "3. Bước 3 — [ATTACK] Đánh cắp phiên (Token Reuse Attack)",
+      "name": "3. Giả lập đánh cắp phiên",
       "item": [
         {
-          "name": "3.1 Nạn nhân xoay vòng RT_1 -> nhận AT_2 và RT_2",
+          "name": "3.1 Làm mới phiên (RT_1 -> RT_2)",
           "event": [
             {
               "listen": "test",
@@ -663,7 +663,7 @@
           }
         },
         {
-          "name": "3.2 [ATTACK] Kẻ tấn công gửi lại RT_1 cũ (Expect 401 TOKEN_REUSE_DETECTED)",
+          "name": "3.2 Gửi lại RT_1 cũ",
           "event": [
             {
               "listen": "test",
@@ -694,7 +694,7 @@
           }
         },
         {
-          "name": "3.3 Xác nhận AT_2 nạn nhân bị vô hiệu hóa ngay (Expect 401 SESSION_REVOKED)",
+          "name": "3.3 Thử dùng lại AT_2 cũ",
           "event": [
             {
               "listen": "test",
@@ -724,7 +724,7 @@
           }
         },
         {
-          "name": "3.4 Xác nhận RT_2 nạn nhân bị vô hiệu hóa (Expect 401 SESSION_REVOKED)",
+          "name": "3.4 Thử dùng lại RT_2 cũ",
           "event": [
             {
               "listen": "test",
@@ -756,10 +756,10 @@
       ]
     },
     {
-      "name": "4. Bước 4 — [ATTACK] Leo thang Đặc quyền (IDOR)",
+      "name": "4. Test IDOR và vượt quyền",
       "item": [
         {
-          "name": "4.0 Lấy truongphong_sid đang hoạt động (GET /api/sessions)",
+          "name": "4.0 Lấy mã phiên của truongphong",
           "event": [
             {
               "listen": "test",
@@ -792,7 +792,7 @@
           }
         },
         {
-          "name": "4.1 Login nhanvien (STAFF / SALES)",
+          "name": "4.1 Login nhanvien",
           "event": [
             {
               "listen": "test",
@@ -826,7 +826,7 @@
           }
         },
         {
-          "name": "4.2 [ATTACK IDOR] nhanvien đọc doc_3 CONFIDENTIAL SALES (Expect 403 FORBIDDEN)",
+          "name": "4.2 nhanvien đọc doc 3 (mật SALES)",
           "event": [
             {
               "listen": "test",
@@ -856,7 +856,7 @@
           }
         },
         {
-          "name": "4.3 [ATTACK IDOR] nhanvien đọc doc_4 CONFIDENTIAL IT_SEC (Expect 403 FORBIDDEN)",
+          "name": "4.3 nhanvien đọc doc 4 (mật IT_SEC)",
           "event": [
             {
               "listen": "test",
@@ -886,7 +886,7 @@
           }
         },
         {
-          "name": "4.4 [ATTACK] nhanvien đọc /api/audit-logs (Expect 403 FORBIDDEN)",
+          "name": "4.4 nhanvien xem audit log",
           "event": [
             {
               "listen": "test",
@@ -916,7 +916,7 @@
           }
         },
         {
-          "name": "4.5 [ATTACK IDOR] nhanvien xóa phiên của truongphong (Expect 403 FORBIDDEN)",
+          "name": "4.5 nhanvien xóa phiên truongphong",
           "event": [
             {
               "listen": "test",
@@ -946,7 +946,7 @@
           }
         },
         {
-          "name": "4.6 [ATTACK] nhanvien tạo tài khoản qua POST /api/auth/register (Expect 403 FORBIDDEN)",
+          "name": "4.6 nhanvien tự tạo tài khoản",
           "event": [
             {
               "listen": "test",
@@ -983,10 +983,10 @@
       ]
     },
     {
-      "name": "5. Bước 5 — Truy vết Audit Log & Thu hồi Phiên (Admin)",
+      "name": "5. Audit log và thu hồi phiên (admin)",
       "item": [
         {
-          "name": "5.1 Login admin (ADMIN / IT_SEC)",
+          "name": "5.1 Login admin",
           "event": [
             {
               "listen": "test",
@@ -1020,7 +1020,7 @@
           }
         },
         {
-          "name": "5.2 Xem toàn bộ Audit Logs (GET /api/audit-logs)",
+          "name": "5.2 Xem toàn bộ audit log",
           "event": [
             {
               "listen": "test",
@@ -1053,7 +1053,7 @@
           }
         },
         {
-          "name": "5.3 Lọc cảnh báo đỏ CRITICAL (GET /api/audit-logs?severity=CRITICAL)",
+          "name": "5.3 Lọc log CRITICAL",
           "event": [
             {
               "listen": "test",
@@ -1088,7 +1088,7 @@
           }
         },
         {
-          "name": "5.4 Xem toàn bộ phiên đang hoạt động (?all=true & lưu truongphong_sid)",
+          "name": "5.4 Xem tất cả phiên đang mở",
           "event": [
             {
               "listen": "test",
@@ -1126,7 +1126,7 @@
           }
         },
         {
-          "name": "5.5 Thu hồi từ xa phiên {{truongphong_sid}} (DELETE /api/sessions/{sid})",
+          "name": "5.5 Thu hồi phiên truongphong",
           "event": [
             {
               "listen": "test",
@@ -1155,7 +1155,7 @@
           }
         },
         {
-          "name": "5.6 Đăng xuất phiên hiện tại (POST /api/auth/logout)",
+          "name": "5.6 Đăng xuất admin",
           "event": [
             {
               "listen": "test",
@@ -1184,7 +1184,7 @@
           }
         },
         {
-          "name": "5.7 Admin tạo tài khoản nội bộ mới (POST /api/auth/register -> Expect 201 Created)",
+          "name": "5.7 admin tạo tài khoản mới",
           "event": [
             {
               "listen": "test",
