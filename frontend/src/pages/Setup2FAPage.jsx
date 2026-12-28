@@ -44,15 +44,15 @@ export default function Setup2FAPage() {
   };
 
   return (
-    <section className="page narrow">
+    <section className="page twofa">
       <h1>Bảo mật 2 lớp</h1>
 
       {user.is_2fa_enabled ? (
         <>
           <p className="success" role="status">Tài khoản đã bật xác thực 2 lớp.</p>
           <p>
-            Từ lần đăng nhập sau, bạn cần thêm mã OTP. Tài liệu Mật cũng sẽ hỏi lại mã này
-            mỗi khi mở.
+            Từ lần đăng nhập sau, bạn cần thêm mã OTP. Tài liệu Mật cũng sẽ hỏi lại mã này;
+            nhập đúng thì trong 3 phút không phải nhập lại, trừ khi bạn đổi mạng hoặc trình duyệt.
           </p>
           <Link className="button primary" to="/documents">Đến danh sách tài liệu</Link>
         </>
@@ -68,11 +68,11 @@ export default function Setup2FAPage() {
           </button>
         </>
       ) : (
-        <form onSubmit={verify}>
+        <form onSubmit={verify} className="setup">
+          <img className="qr" src={setup.qr_base64} alt="Mã QR để thiết lập xác thực 2 lớp" />
           <ol className="steps">
             <li>
               Quét mã này bằng ứng dụng xác thực.
-              <img className="qr" src={setup.qr_base64} alt="Mã QR để thiết lập xác thực 2 lớp" />
               <details>
                 <summary>Không quét được? Nhập khóa bằng tay</summary>
                 <code className="secret">{setup.secret}</code>
@@ -83,11 +83,11 @@ export default function Setup2FAPage() {
                 Nhập mã 6 số đang hiện trong ứng dụng.
                 <OtpInput value={otp} onChange={setOtp} />
               </label>
+              <button className="primary" disabled={busy || otp.length !== 6}>
+                {busy ? "Đang kiểm tra…" : "Bật xác thực 2 lớp"}
+              </button>
             </li>
           </ol>
-          <button className="primary" disabled={busy || otp.length !== 6}>
-            {busy ? "Đang kiểm tra…" : "Bật xác thực 2 lớp"}
-          </button>
         </form>
       )}
       {error && <p className="alert" role="alert">{error}</p>}

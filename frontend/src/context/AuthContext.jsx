@@ -3,6 +3,7 @@ import api, { bindAuth, refreshSession, setAccessToken } from "../api/client";
 
 const AuthContext = createContext(null);
 const HEARTBEAT_MS = 10_000;
+const STEP_UP_TTL_MS = 180_000; // phải khớp STEP_UP_TTL_SECONDS ở backend
 
 /**
  * /auth/refresh chỉ trả access_token, nên sau khi F5 phải đọc thông tin hiển thị từ JWT.
@@ -26,6 +27,8 @@ export function AuthProvider({ children }) {
   const [accessToken, setToken] = useState(null);
   const [ready, setReady] = useState(false);
   const [endMessage, setEndMessage] = useState("");
+  // Chỉ để hiện đồng hồ đếm ngược; server mới là nơi quyết định OTP còn hiệu lực hay không.
+  const [stepUpUntil, setStepUpUntil] = useState(0);
 
   // F5 làm mất access token trong RAM, nên lúc mở trang thử đổi cookie lấy token mới.
   // StrictMode chạy effect hai lần khi dev; refreshSession() tự gộp thành một lệnh.
@@ -71,6 +74,7 @@ export function AuthProvider({ children }) {
     if (data.requires_2fa) return false;
     setAccessToken(data.access_token);
     setEndMessage("");
+    setStepUpUntil(0);
     setUser(data.user);
     return true;
   }, []);
@@ -91,9 +95,17 @@ export function AuthProvider({ children }) {
     []
   );
 
+  const markStepUp = useCallback(
+    (valid) => setStepUpUntil(valid ? Date.now() + STEP_UP_TTL_MS : 0),
+    []
+  );
+
   const value = useMemo(
-    () => ({ user, accessToken, ready, endMessage, login, logout, markTwoFactorEnabled }),
-    [user, accessToken, ready, endMessage, login, logout, markTwoFactorEnabled]
+    () => ({
+      user, accessToken, ready, endMessage, stepUpUntil,
+      login, logout, markTwoFactorEnabled, markStepUp,
+    }),
+    [user, accessToken, ready, endMessage, stepUpUntil, login, logout, markTwoFactorEnabled, markStepUp]
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { errorCode, errorMessage } from "../api/client";
 import OtpInput from "../components/OtpInput";
+import { Redacted, Stamp } from "../components/Visuals";
 import { useAuth } from "../context/AuthContext";
 
 export default function LoginPage() {
@@ -13,6 +14,7 @@ export default function LoginPage() {
   const [needOtp, setNeedOtp] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
 
   if (user) return <Navigate to="/documents" replace />;
 
@@ -37,8 +39,22 @@ export default function LoginPage() {
 
   return (
     <div className="login">
-      <form onSubmit={submit}>
+      <div className="cover">
         <h1>Cổng tài liệu nội bộ</h1>
+        <p>Tài liệu Mật chỉ mở khi đúng người, đúng phòng ban và đúng mã OTP.</p>
+        <div className="pile" aria-hidden="true">
+          <div className="sheet"><Stamp level="PUBLIC" /></div>
+          <div className="sheet"><Stamp level="INTERNAL" /></div>
+          <div className="sheet"><Stamp level="CONFIDENTIAL" /><Redacted /></div>
+        </div>
+        <dl className="facts">
+          <div><dt>Mật khẩu</dt><dd>Argon2id</dd></div>
+          <div><dt>Access token</dt><dd>JWT 5 phút</dd></div>
+          <div><dt>OTP</dt><dd>TOTP 30 giây</dd></div>
+        </dl>
+      </div>
+      <form onSubmit={submit}>
+        <h2>{needOtp ? "Nhập mã xác thực" : "Đăng nhập"}</h2>
         {notice && !error && !needOtp && <p className="alert" role="status">{notice}</p>}
 
         {needOtp ? (
@@ -68,12 +84,20 @@ export default function LoginPage() {
             <label className="field">
               Mật khẩu
               <input
-                type="password"
+                type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
                 required
               />
+            </label>
+            <label className="toggle">
+              <input
+                type="checkbox"
+                checked={showPassword}
+                onChange={(e) => setShowPassword(e.target.checked)}
+              />
+              Hiện ký tự đã nhập
             </label>
           </>
         )}

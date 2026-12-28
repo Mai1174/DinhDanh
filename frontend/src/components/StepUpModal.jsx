@@ -3,10 +3,11 @@ import { Link } from "react-router-dom";
 import api, { errorCode, errorMessage } from "../api/client";
 import { useAuth } from "../context/AuthContext";
 import OtpInput from "./OtpInput";
+import { Stamp } from "./Visuals";
 
 /** Hộp thoại xác thực nâng cao: nhập lại OTP khi mở tài liệu Mật hoặc đổi ngữ cảnh. */
 export default function StepUpModal({ reason, onSuccess, onCancel }) {
-  const { user } = useAuth();
+  const { user, markStepUp } = useAuth();
   const dialog = useRef(null);
   const [otp, setOtp] = useState("");
   const [error, setError] = useState("");
@@ -25,6 +26,7 @@ export default function StepUpModal({ reason, onSuccess, onCancel }) {
     setError("");
     try {
       await api.post("/auth/step-up", { otp_code: otp });
+      markStepUp(true);
       onSuccess();
     } catch (err) {
       // Server trả FORBIDDEN khi tài khoản chưa bật 2FA
@@ -44,6 +46,7 @@ export default function StepUpModal({ reason, onSuccess, onCancel }) {
         onCancel();
       }}
     >
+      <Stamp level="CONFIDENTIAL">Cần OTP</Stamp>
       <h2 id="stepup-title">Xác thực lại để tiếp tục</h2>
       <p>{reason}</p>
       {!needSetup ? (
