@@ -1,12 +1,12 @@
 import { BrowserRouter, NavLink, Navigate, Outlet, Route, Routes } from "react-router-dom";
+import { ROLE_LABEL } from "./components/AccessCheck";
+import { Icon } from "./components/Visuals";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import AuditLogsPage from "./pages/AuditLogsPage";
 import DocumentsPage from "./pages/DocumentsPage";
 import LoginPage from "./pages/LoginPage";
 import SessionsPage from "./pages/SessionsPage";
 import Setup2FAPage from "./pages/Setup2FAPage";
-
-const ROLE_LABEL = { STAFF: "Nhân viên", MANAGER: "Trưởng phòng", ADMIN: "Quản trị" };
 
 function Layout() {
   const { user, logout } = useAuth();
@@ -17,14 +17,16 @@ function Layout() {
       <header className="topbar">
         <span className="brand">Cổng tài liệu nội bộ</span>
         <nav>
-          <NavLink to="/documents">Tài liệu</NavLink>
-          <NavLink to="/sessions">Phiên đăng nhập</NavLink>
-          <NavLink to="/2fa">Bảo mật 2 lớp</NavLink>
-          {user.role === "ADMIN" && <NavLink to="/audit-logs">Nhật ký</NavLink>}
+          <NavLink to="/documents"><Icon name="doc" />Tài liệu</NavLink>
+          <NavLink to="/sessions"><Icon name="devices" />Phiên đăng nhập</NavLink>
+          <NavLink to="/2fa"><Icon name="shield" />Bảo mật 2 lớp</NavLink>
+          {user.role === "ADMIN" && <NavLink to="/audit-logs"><Icon name="log" />Nhật ký</NavLink>}
         </nav>
         <div className="account">
-          <span>
-            <strong>{user.username}</strong> {ROLE_LABEL[user.role]}, {user.department}
+          <span className="avatar" aria-hidden="true">{user.username[0].toUpperCase()}</span>
+          <span className="who">
+            <strong>{user.username}</strong>
+            <small>{ROLE_LABEL[user.role]}, {user.department}</small>
           </span>
           <button onClick={logout}>Đăng xuất</button>
         </div>
