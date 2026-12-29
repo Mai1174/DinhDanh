@@ -172,7 +172,6 @@ main { flex: 1; display: flex; flex-direction: column; }
 .reveal span { position: relative; }
 .reveal p { position: relative; width: fit-content; }
 .reveal p::after { content: ""; position: absolute; inset: .2em -.3em; background: var(--ink); border-radius: 2px; transform-origin: right; animation: uncover .55s calc(.15s + var(--i) * .13s) cubic-bezier(.7, 0, .2, 1) both; }
-.watermark { position: absolute; inset: -30% -20%; display: flex; flex-wrap: wrap; align-content: space-around; justify-content: space-around; gap: 3.2rem 3rem; transform: rotate(-24deg); opacity: .13; pointer-events: none; user-select: none; font-weight: 600; white-space: nowrap; }
 .timer { position: absolute; inset: auto 0 0; margin: 0; padding: .7rem clamp(1.5rem, 4vw, 3.25rem) .6rem; color: var(--red); font-size: .92rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .timer span { position: absolute; left: 0; top: 0; height: 3px; background: var(--red); transition: width .5s linear; }
 @keyframes stamp { from { opacity: 0; transform: rotate(-14deg) scale(1.9); } }

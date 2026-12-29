@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import api, { errorCode, errorMessage, setDemoIp } from "../api/client";
 import AccessCheck from "../components/AccessCheck";
 import StepUpModal from "../components/StepUpModal";
-import { Icon, LEVEL, Redacted, Stamp, Watermark } from "../components/Visuals";
+import { Icon, LEVEL, Redacted, Stamp } from "../components/Visuals";
 import { useAuth } from "../context/AuthContext";
 
 const DEPARTMENT = { ALL: "Toàn công ty", SALES: "Phòng SALES", IT_SEC: "Phòng IT_SEC" };
@@ -134,7 +134,6 @@ export default function DocumentsPage() {
             </div>
           )}
           {view.status === "error" && <p className="alert">{view.message}</p>}
-          {view.status === "ok" && <Watermark key={view.doc.id} username={user.username} />}
           {selected && view.status !== "empty" && view.status !== "error" && (
             <Paper doc={selected} view={view} onReopen={() => open(selected)} />
           )}

@@ -1,5 +1,4 @@
-// Các hình vẽ dùng chung: biểu tượng, con dấu mức mật, dòng chữ bị che, chữ in chìm.
-import { useState } from "react";
+// Các hình vẽ dùng chung: biểu tượng, con dấu mức mật, dòng chữ bị che.
 
 const PATHS = {
   doc: "M6 3h8l4 4v14H6zM14 3v4h4M9 12h6M9 16h6",
@@ -31,13 +30,3 @@ export const Redacted = () => (
     {WIDTHS.map((w, i) => <i key={i} style={{ width: `${w}%` }} />)}
   </div>
 );
-
-/** Tên người đọc và giờ mở in chìm trên tài liệu: ai chụp màn hình thì lần ra được. */
-export const Watermark = ({ username }) => {
-  const [openedAt] = useState(() => new Date().toLocaleString("vi-VN"));
-  return (
-    <div className="watermark" aria-hidden="true">
-      {Array.from({ length: 40 }, (_, i) => <span key={i}>{username} {openedAt}</span>)}
-    </div>
-  );
-};
